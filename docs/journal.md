@@ -129,3 +129,9 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Verified: `make build vet test lint` green; real run → three log lines 200 / 405 / 404, same as the reference. Fields stay exported (`RecordStatus`, `WroteHeader`) — owner's choice, harmless inside `internal/`.
 - [agent] Codex review of PR #8: (1) 1xx status (e.g. 103) locks the recorded status; (2) `Flush` via `ResponseController`/`Unwrap` commits an implicit 200 without setting `WroteHeader`; (3) a handler panic skips the request log line.
 - [owner] Decision (agent's proposal): (1) and (2) stay as known limitations — no 1xx, no streaming handlers today; (3) next small task, with a brief on `defer` (≈ Python `finally`).
+
+## 2026-12-14 — Stage 0c-5b: recover panics (issue #9)
+
+- [agent] Options: `defer` only in `logRequests` / separate `recoverPanics` middleware (`defer` + `recover` → 500) / leave as is. Recommended separate middleware.
+- [owner] Chose separate middleware. Why: "more correct from an engineering point of view." Owner writes the `defer`/`recover` block; agent the rest.
+- [agent] Chain `logRequests → recoverPanics → mux`; tests through a real server (`httptest.NewUnstartedServer`, `srv.Close()` before reading the log buffer — waits for the handler, no data race). Validated against a private reference: passes (also `-race -count=3`); each broken variant (no re-panic of `ErrAbortHandler`, no 500, no ERROR log, empty stub) fails a test.
