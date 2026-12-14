@@ -75,7 +75,10 @@ Local (Makefile):
 - `make run` — server on `:8080`, check with `curl -i localhost:8080/health`
 
 CI (`.github/workflows/ci.yml`) writes the same commands directly, by owner's choice (journal 0c-3):
-keep the two in sync when changing either. compose up/down — stage 0c-5.
+keep the two in sync when changing either. compose up/down — stage 0c-6.
+
+Env vars (`internal/config`): `PORT` (8080), `LOG_LEVEL` (info: debug/info/warn/error),
+`LOG_FORMAT` (text: text/json). Invalid value → error and exit code 1. In fish: `env PORT=9090 make run`.
 
 ## Stack
 

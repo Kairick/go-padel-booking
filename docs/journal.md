@@ -102,3 +102,16 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Verified: CI green on PR #4 (`test` 40 s, `lint` 32 s, run in parallel). Planted bug (unchecked `os.Remove` in `main.go`) → `lint` red with annotation on `cmd/api/main.go:22`, `test` still green (compiles, `go vet` does not check unchecked errors). Reverted with `git revert`, no force-push.
 - [agent] Codex review of PR #4: (1) `persist-credentials: false` on checkout — fixed; (2) CLAUDE.md: `make build` ≠ CI `go build ./...` — clarified; (3) pin actions to commit SHAs — hardening trade-off, left to owner.
 - [owner] SHA pinning of actions: keep tags for now (read-only workflow, no secrets, 2 of 3 actions are GitHub's own). Possible later task: SHA pins + Dependabot.
+
+## 2026-12-14 — Stage 0c-4: config and structured logs (issue #5)
+
+- [agent → owner] Plan change: request-logging middleware split out to 0c-5 (owner wants to write middleware by hand to understand it); Docker/compose → 0c-6.
+- [agent] Config options: by hand on stdlib / `caarlos0/env` / viper-koanf. Recommended stdlib.
+- [owner] Chose stdlib by hand. Why: "the simpler option, and practice error handling."
+- [agent] Log format options: always JSON / by `LOG_FORMAT`. Recommended by env.
+- [owner] Chose `LOG_FORMAT`. Why: "separate format for different environments."
+- [agent] `internal/config.Load()`: `PORT`, `LOG_LEVEL` (parsed by `slog.Level.UnmarshalText`), `LOG_FORMAT`; first invalid variable → error naming it. `main` → `run() error` pattern: `main` only prints the error and exits 1. `slog.SetDefault`; health handler logs via `slog.Error`. Table test with `t.Setenv`.
+- [agent] Verified under fish: default → text log `addr=:8080`; `PORT=9090 LOG_FORMAT=json` → JSON log, `/health` on 9090; `PORT=abc` and `LOG_FORMAT=xml` → clear error, exit 1; `LOG_LEVEL=warn` → "listening" (INFO) suppressed.
+- [agent] Codex review of PR #6: (1) `slog.Level.UnmarshalText` accepts offsets like `INFO+100` (verified: started and logged nothing) → explicit 4-value switch + test case; (2) server errors (port in use) bypassed slog and ignored `LOG_FORMAT` → `main` loads config (plain stderr, no logger yet), then `run(cfg)` errors go through `slog.Error`. Both fixed.
+- [agent] Own finding while testing: "listening" was logged before the port was bound, so a busy port gave "listening" then an error. Now `net.Listen` first, then log, then `srv.Serve(ln)`; log shows the real bound address `[::]:8080`.
+- [agent] Re-verified under fish: `LOG_LEVEL=INFO+100` → error, exit 1; busy port with `LOG_FORMAT=json` → one JSON ERROR line, exit 1, no false "listening".
