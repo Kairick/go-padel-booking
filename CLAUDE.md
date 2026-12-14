@@ -1,0 +1,86 @@
+# go-padel-booking
+
+Learning project: a padel court booking service in Go (PostgreSQL, Kubernetes, AWS).
+Spec (source of truth for stages and scope): ~/docs/pet/wiki/career/wiki/learning/padel-booking-go.md
+The owner (Anatoly) knows Python well and is new to Go, K8s and AWS. The goal is competence,
+not just working code: every task must leave the owner able to explain it.
+
+## Roles
+
+- **[agent]** — expert and teacher. Explains concepts, proposes options, writes code,
+  tests and infra, reports bugs and anomalies **immediately** (never hidden for the sake of an exercise).
+- **[owner]** — learner and decision-maker. Chooses among options, sets product criteria,
+  reviews diffs, answers quizzes, merges. Not expected to know the subject in advance.
+
+## Task cycle (applies to everything: Go, SQL, Terraform, K8s manifests, AWS setup)
+
+1. **Small task, one concept** — a handler, a booking transaction, a VPC module, an IAM role.
+   Diff ≤ ~100–150 lines. If it grows, split it.
+2. **Brief, before any code** [agent]: explain the concept in 3–5 sentences, compared with
+   Python where possible (goroutine ↔ asyncio, `error` ↔ exceptions, interfaces ↔ protocols).
+   Give 2–3 options with pros and cons.
+   [owner] picks one and writes one sentence "why". No choice, no code.
+3. **Code** [agent] writes the code. [owner] reads the diff and marks unclear lines;
+   [agent] explains them.
+4. **Quiz** [agent] asks 2–3 questions ("what happens if…", "why this way", "predict the output").
+   [owner] answers; [agent] then checks the answers and explains the mistakes. Then [owner] asks questions back.
+5. **Hands-on, optional** [owner]: change the behaviour, find a planted bug, or write a test.
+6. **AWS / K8s**: same cycle. [agent] explains what is configured and why; [owner] checks the
+   result directly (AWS console, `kubectl`, `aws` CLI) and answers the quiz.
+
+## Journal and authorship
+
+- `docs/journal.md` — one entry per task: date, issue, decision, why. Every idea, finding,
+  decision and line of code is marked `[owner]`, `[agent]` or `[agent → owner]`
+  (agent proposed, owner accepted or changed it). No mark = agent.
+- `docs/quiz.md` — quiz questions and the owner's answers, per task, kept for later spaced review.
+- Authorship is agent-first: the agent writes the code. The owner's part is choices, criteria,
+  review, quiz answers and whatever was done by hand. Mark honestly — this journal is used
+  later to describe the work in interviews.
+
+## Pipeline
+
+issue → branch → PR → CI → review → quiz → merge by owner
+
+1. Task is created as a GitHub Issue (scope, acceptance check, chosen option from the brief).
+2. [agent] works in a branch `<issue-number>-<slug>`, never on `main`.
+3. [agent] opens a PR that references the issue (`Closes #N`), with a short "what and why".
+4. CI (GitHub Actions): build, `go vet`, `golangci-lint`, tests. Must be green.
+5. Review: Codex review of the PR; [agent] fixes real findings, [owner] reads the diff.
+6. Quiz (step 4 of the cycle) happens before merge; answers go to `docs/quiz.md`.
+7. **Only the owner merges.** The agent never merges, never pushes to `main`,
+   never force-pushes shared branches.
+
+Done by hand first; automate a step only when the manual version starts to hurt.
+
+## Rules for the agent
+
+- Before saying "done": run the real scenario (curl the endpoint, apply the manifest, run
+  `terraform plan`), not just "tests are green". Invariants (e.g. no double booking) get a
+  property-based test.
+- A failing check: at most three fix attempts, then stop and report what fails, what was tried,
+  and the hypothesis.
+- Never weaken tests, lint rules or acceptance criteria to make them pass — only with the owner's consent.
+- AWS: real AWS only in short sessions with `terraform destroy` and a check that nothing is left.
+  Default to the local AWS emulator. Watch for NAT Gateway, forgotten RDS, EKS. Budget alert is $10.
+- No secrets in the repo (public on GitHub).
+
+## Commands
+
+TBD in stage 0c (Makefile: build, test, lint, run, compose up/down).
+
+## Stack
+
+Decided at briefs; record each decision here with a link to its journal entry.
+- Go 1.27.5 (brew); golangci-lint 2.16.0 (brew)
+- Local Kubernetes: kind 0.33.0 (node k8s 1.37.0); kubectl 1.37.4 from brew
+  (`/usr/local/bin/kubectl` symlink replaced — OrbStack updates may restore its own 1.33)
+- IaC: Terraform 1.17.3 (hashicorp tap)
+- AWS: CLI 2.43.7; local AWS Emulator built from `deploy/aws-emulator/Dockerfile`, HTTPS :9297,
+  in-memory. Load `deploy/aws-emulator/env.fish` only in a separate shell, never the main one.
+- AWS account: new sign-up experience — AWS Builder ID owns the project account, **no root user**,
+  MFA on the Builder ID (passkey + authenticator app). Free plan, $100 credits, until 2027-06-14.
+  Never "Activate advanced features" (needs Paid, irreversible). CLI: named profile `padel` via
+  `aws login --profile padel` (temporary keys of `AccountFullAccessRole`), region `eu-north-1`,
+  no `default` profile on purpose. See journal 2026-12-14, stage 0b.
+- Owner's shell is fish: shell snippets for the owner must be fish-compatible (test them).

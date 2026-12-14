@@ -1,0 +1,20 @@
+# Go build output
+/bin/
+coverage.out
+
+# Local config and secrets
+.env
+.env.*
+!.env.example
+
+# Terraform (keep .terraform.lock.hcl in git)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store

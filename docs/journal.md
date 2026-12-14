@@ -1,0 +1,80 @@
+# Journal
+
+Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
+
+## 2026-12-14 — Stage 0a: tools
+
+### CLAUDE.md
+- [agent → owner] Learning cycle and pipeline drafted by agent from the spec; owner reviewed before writing.
+- [owner] Journal and quiz live in the repo (`docs/journal.md`, `docs/quiz.md`).
+
+### Go 1.27.5
+- [agent] Options: brew / official .pkg / mise. Recommended brew.
+- [owner] Chose brew. Why: "brew is already installed, it's simpler — same way for Go and the linter."
+- [owner] Verified: `go version`, `go env`, built and ran hello (Mach-O arm64, 2.3 MB).
+- [agent] Fix: `fish_add_path ~/go/bin` skips a non-existent dir — create it first.
+
+### golangci-lint 2.16.0
+- [agent] Options: brew / official install script (pinned) / go install (discouraged upstream). Recommended brew.
+- [owner] Chose brew (same reason as Go).
+- [owner] Ran on planted bug (unchecked `os.Remove`): build OK, `errcheck` caught it.
+- [owner] Question: "would running the program fail too?" → [agent] No: Go returns the error as a value, it is silently dropped; Python would raise.
+- [agent] Guess-before-run step was skipped this time.
+- [owner] Question: "`a := os.Remove(...)` unused — fails like `x := 5`?" → [agent] Yes (`declared and not used: a`). `_` is the blank identifier, write-only (`cannot use _ as value`), unlike Python's `_` which is a real variable.
+
+### kind 0.33.0 (cluster k8s 1.37.0)
+- [agent] Options: kind / OrbStack built-in k8s / minikube. Recommended kind.
+- [owner] Chose kind. Why: "simpler to install and it's what the spec says."
+- [owner] Created cluster `padel`, `kubectl get nodes`, `docker ps`, deleted. Guesses recorded in quiz.md.
+- [agent] Found: `kubectl` 1.33 was OrbStack's bundled binary (`/usr/local/bin` precedes Homebrew in PATH), skew vs server 1.37 exceeds ±1.
+- [owner] Chose: brew `kubernetes-cli` + replace only the `/usr/local/bin/kubectl` symlink (not move Homebrew ahead in PATH — would change python3/ffmpeg). Now client 1.37.4. OrbStack updates may restore its symlink.
+
+### Terraform 1.17.3
+- [agent] Options: Terraform (hashicorp tap, BSL) / OpenTofu 1.13 (brew core, MPL). Recommended Terraform.
+- [owner] Chose Terraform. Why: "it's what vacancies ask for."
+- [agent] Bug in my instructions: fish single quotes turn `\\n` into `\n`, printf wrote a real newline into an HCL string → config invalid. Fixed with `printf '%s\n'`. Lesson: test shell snippets for fish.
+- [owner] Ran init → plan → apply → plan → destroy with the `local` provider.
+
+### AWS CLI 2.43.7
+- [agent] Options: brew / official .pkg. Recommended brew. [owner] Installed via brew.
+- [agent] brew pulled `python@3.15` as a dependency and relinked `/opt/homebrew/bin/python3` from 3.14 to 3.15. Checked: owner's `python3` in fish is python.org 3.14.0 (`/usr/local/bin` first in PATH) — unaffected. Revert if ever needed: `brew link --overwrite python@3.14`.
+- [agent] Emulator landscape changed since the spec: LocalStack Community sunset (03.2026, token required); AWS released its own AWS Emulator (HTTPS :9297, in-memory, no IAM enforcement, Terraform support unconfirmed). Alternative: Floci (MIT, LocalStack-compatible).
+
+### AWS Emulator (official, LTS)
+- [owner] Chose AWS Emulator over Floci. Why: "it's in the spec and it's official."
+- [agent] Wrote `deploy/aws-emulator/Dockerfile` (official recipe, aarch64 rpm) and `env.fish` (load only in a separate shell). Tested under fish: sts, s3 mb/ls, sqs create/list.
+- [owner] Ran the same scenario incl. restart: resources gone after restart (in-memory by design).
+- [agent] Open: Terraform against the emulator — not confirmed by AWS docs; check in stage 5.
+
+### Stage 0a — status
+- Done: Go, golangci-lint, kind, kubectl, Terraform, AWS CLI, AWS Emulator. helm/k9s — later, if needed.
+- Next: 0b — AWS account. [owner] to check whether the old account is still open (may have been closed); if new — check current new-account credits, the spec assumes none.
+
+## 2026-12-14 — Stage 0b: AWS account
+
+- [owner] Registered a new AWS account (old one was closed). Plan: **Free**, $100 credits, ends 2027-06-14 (183 days) or when credits run out.
+- [agent] Consequences: no SSO / IAM Identity Center / Organizations — enabling any of them auto-upgrades to Paid and burns credits immediately. Work user = IAM user. Spec assumption "no credits" is outdated (spec says pre-2025 account). Stage 8 must fit before 2027-06-14 or the account is upgraded to Paid by choice. Which services the Free plan blocks (ECS Fargate, RDS, NAT?) — unknown, check before stage 8.
+- [agent] Finding: the account was created via "Sign up for AWS (new)" (console shows "Projects", IAM Security credentials → "Feature unavailable, activate advanced features"). In this experience: **no root user** — the AWS Builder ID owns the project account; MFA lives on the Builder ID (AWS Settings → Manage security and sign-in), lose all MFA devices = account unrecoverable; IAM users are programmatic-only (no console); CLI gets temporary credentials via `aws login` (no access keys). Source: AWS docs `accounts/latest/reference/sign-up-for-aws.html`, `sign-in-new.html`, `register-mfa-devices.html`.
+- [agent] "Activate advanced features" requires the Paid plan, is **irreversible**, removes spend limits, creates an Organization with a root user for the management account. Do not click.
+- [agent] Spec's 0b plan (MFA on root, IAM user, budget $10) does not fit this account: replaced by MFA on Builder ID → `aws login` profile → cost guard. No charges are possible on the Free plan; spend limits need the Paid plan and have a $20 minimum (`create-spend-limit.html`) — the $10 alert question moves to the moment of upgrade.
+- [owner] Signs in with Builder ID email + password (no Google/Apple/GitHub/Amazon login) → MFA only on the Builder ID.
+- [owner] Registered MFA on Builder ID: passkey (Touch ID). Path: settings.aws.com → Manage security and sign-in → Builder ID profile → Security → Register device.
+- [owner] Added a backup MFA: authenticator app on phone (2 devices now). Sign-in check in a private window skipped by owner choice — [agent] the setup is visible on the Security page, but the sign-in prompt itself is unverified.
+- [owner] Did the private-window check after all. Classic sign-in page (Root user / IAM user) says "An AWS account with that sign-in information does not exist" for the Builder ID email. Normal tab: sign-out/sign-in works without any MFA prompt.
+- [agent] Classic page error is expected: it looks up root / IAM users, and this account has neither. No MFA prompt in the normal tab matches the docs' "trusted device" note. AWS docs do not give the console sign-in URL for an existing Builder ID — open point, being checked via settings.aws.com.
+- [owner] Verified in a private window: https://settings.aws.com → Builder ID sign-in (email + password) → MFA prompt, signed in with the authenticator app code. MFA works. Console is reached from Settings (choose the project).
+
+### CLI profile via `aws login`
+- [agent] Options: `aws login` default profile / named profile `padel` / IAM user with access keys. Recommended named profile.
+- [owner] Chose named profile `padel`. Why: "if there is another project, it gets its own profile and we don't mix them up."
+- [owner] First ran `aws login` without `--profile` (created `[default]`), then `aws logout` + `aws login --profile padel`.
+- [agent] Found: both sections pointed to the same `login_session`, cache is keyed by session → `default` still worked after logout+login. Removed `[default]` from `~/.aws/config` (backup in scratchpad). Checked: `aws sts get-caller-identity` without profile → `NoCredentials`. Project region: `eu-north-1` (set by `aws login`).
+- [owner] Verified: `get-caller-identity --profile padel` → `assumed-role/AccountFullAccessRole/<session>`; `configure list` → keys of type `login`, region `eu-north-1` from config; without profile → `NoCredentials`. Arn guess skipped.
+- [owner] Feedback: quiz question 3 assumed knowledge of roles vs access keys that was never explained. [agent] Quiz questions must be answerable from the brief.
+
+## 2026-12-14 — Stage 0c-1: repository
+
+- [agent] Found: global git email is the work address; a public repo would expose it in every commit.
+- [owner] Commit email: GitHub noreply of the personal account Kairick, set per-repo only; global config (work) untouched.
+- [agent → owner] License MIT ("doesn't matter much"). Repo under GitHub account Kairick.
+- [owner] Accepted one exception to the pipeline: the initial commit goes straight to `main` (no branches/PRs exist yet). Everything after — issue → branch → PR.

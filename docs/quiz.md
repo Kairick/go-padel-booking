@@ -1,0 +1,96 @@
+# Quiz
+
+## 2026-12-14 — Go toolchain
+
+1. Copy `hello` to another Apple Silicon Mac without Go — runs? On Linux?
+   - [owner] Runs on the system it was built for without Go; for Linux it must be rebuilt for Linux.
+   - [agent] Correct. Mach-O vs ELF; cross-compile from Mac: `GOOS=linux GOARCH=amd64 go build`.
+2. `go.mod` says `go 1.27.5`, colleague has Go 1.25, `GOTOOLCHAIN=auto`, runs `go build`. What happens?
+   - [owner] Not sure; maybe it refuses like a version check, or fails on missing modules.
+   - [agent] Partly wrong. Since 1.21 the `go` line is a strict minimum; with `auto` Go downloads toolchain 1.27.5 and builds with it (like uv, not pip). With `GOTOOLCHAIN=local` — error. Go 1 compatibility promise: old code builds on new Go.
+3. Why is hello 2.3 MB vs a few bytes of Python?
+   - [owner] The binary carries what it needs to run; Python needs an installed interpreter.
+   - [agent] Correct in essence; term: not an interpreter but the Go runtime (GC, goroutine scheduler, allocator) plus statically linked packages.
+
+## 2026-12-14 — golangci-lint and errors
+
+1. `_ = os.Remove("nope.txt")` — does errcheck complain?
+   - [owner] No — the result is explicitly not checked.
+   - [agent] Correct. `_ =` is a visible, deliberate discard; errcheck accepts it by default (`check-blank: false`).
+2. Unused `x := 5` in `main` — fails at `go build` or at `golangci-lint run`?
+   - [owner] Unsure; probably the build fails, otherwise the linter would be needed for it.
+   - [agent] Correct: compile error `declared and not used: x`. Unused imports too. Unused *functions* are not a compile error — that is the linter's job (`unused`).
+3. Why run the linter in CI if the agent can run it locally before commit?
+   - [owner] To double-check in case something was missed; environment may differ.
+   - [agent] Correct; plus: CI is a gate that cannot be forgotten or skipped, runs one pinned version on a clean machine, and blocks merge — the check does not depend on trusting the agent's "I ran it".
+
+## 2026-12-14 — kind
+
+Guesses before run:
+- (a) `docker ps` after create — [owner] one container, "padel". Result: correct, one node container `padel-control-plane`.
+- (b) kubectl 1.33 vs cluster — [owner] don't know. Result: skew warning, client 1.33 vs server 1.37, supported ±1.
+
+1. `docker ps` shows one container, but the cluster runs ~10 system pods. Where are they?
+   - [owner] Maybe there are no pods yet; Docker doesn't see them because they are inside Kubernetes.
+   - [agent] Second half correct. System pods exist from the start (apiserver, etcd, scheduler, controller-manager, coredns, kube-proxy, CNI). The node container runs its own containerd; pods are containers of that inner runtime, invisible to the host Docker. Mac → OrbStack VM → Docker container (node) → containerd → pod containers.
+2. Why was the node `NotReady` after 4 s?
+   - [owner] Liveness/readiness probes, nothing is up yet; don't know what CNI is.
+   - [agent] Wrong mechanism: probes are for pods, not nodes. Node is NotReady until the network plugin (CNI — Container Network Interface: gives pods IPs and connects them) is running; becomes Ready in ~10–30 s.
+3. `docker rm -f padel-control-plane` — will Kubernetes restore it?
+   - [owner] No — removing the container removes the whole Kubernetes.
+   - [agent] Correct. Kubernetes restores pods because controllers in the control plane watch them; the node container is managed by Docker/kind, and the control plane itself lived in it — nobody is left to restore. Recreate with `kind create cluster`; desired state lives in manifests in git.
+
+## 2026-12-14 — Terraform
+
+Guesses before run:
+- (a) Files after `apply` besides main.tf / hello.txt — [owner] don't know. Result: `.terraform/` (provider binaries), `.terraform.lock.hcl` (provider versions), `terraform.tfstate`; after destroy also `terraform.tfstate.backup`, state shrinks to empty.
+- (b) Second `plan` right after `apply` — [owner] will show the new file and propose deleting it unless approved. Result: wrong — "No changes. Your infrastructure matches the configuration." Plan compares config with reality; it deletes only what was removed from config, or on `destroy`.
+
+1. After `apply`, delete hello.txt by hand (`rm`), then `terraform plan`. What does it say?
+   - [owner] It will report a difference.
+   - [agent] Correct. Refresh sees the file is gone (drift) → plan `+ create`, 1 to add: Terraform restores the desired state.
+2. After `apply`, delete `terraform.tfstate`, then `terraform destroy`. What happens to hello.txt? What would that mean in AWS?
+   - [owner] We lose the list of resources; maybe Terraform creates an empty state or tries to rebuild it from other files.
+   - [agent] First half correct. It does not rebuild state by scanning: destroy finds nothing to destroy, hello.txt stays. In AWS: RDS keeps running and billing, Terraform no longer knows it; next apply tries to create a second one (or fails on a name conflict). Recovery: `import` by hand. Hence remote state (S3, versioned, with locking).
+3. Which go into git: `.terraform/`, `.terraform.lock.hcl`, `terraform.tfstate`? Why?
+   - [owner] Lock file yes, the rest no.
+   - [agent] Correct. `.terraform/` = downloaded binaries, recreated by `init` (like .venv). `tfstate` holds all attributes in plain text, including secrets (e.g. RDS password) — never in a public repo; also local copies diverge between people/machines.
+
+## 2026-12-14 — AWS Emulator
+
+Guess before run:
+- Bucket survives container restart? — [owner] No, there is no volume to keep it. Result: correct — `aws s3 ls` after restart is empty (exit 0), queue gone too. [agent] Nuance: a volume is mounted, but it holds only per-run credentials, config and CA cert; the emulator keeps resources in memory by design. Restart = clean state.
+
+1. Run `aws s3 ls` in the main shell (without env.fish) — what happens now, and after 0b with a real profile?
+   - [owner] Now: emulator user data; after 0b: my real account.
+   - [agent] First half wrong: env vars live only in the subshell. Main shell reads `~/.aws/config`/`credentials`, which don't exist → "Unable to locate credentials". After 0b — correct, the real account.
+2. Why did requests still authenticate after restart, though the emulator generates new keys each run?
+   - [owner] Skipped.
+   - [agent] The CLI reads the credentials file on every call; on start the emulator rewrites it in the mounted dir, so the CLI picks up new keys. Without the mount the keys would stay inside the container.
+3. In the emulator shell, `set -e AWS_CA_BUNDLE`, then `aws s3 ls` — what happens and why?
+   - [owner] Don't know what a CA bundle is.
+   - [agent] TLS fails (certificate verify failed): the emulator's HTTPS cert is signed by its own CA, unknown to the system trust store. `AWS_CA_BUNDLE` = Python `requests`' `verify=` / `REQUESTS_CA_BUNDLE`.
+
+## 2026-12-14 — AWS account: MFA on Builder ID
+
+1. Phishing copy of the AWS sign-in page, you typed email and password. Can the attacker sign in with passkey? With TOTP?
+   - [owner] No — a passkey is required and the attacker doesn't have it. (TOTP part not answered.)
+   - [agent] Passkey part correct, but the mechanism matters: the passkey is bound to the domain, so the browser will not sign for a fake domain at all. With TOTP the attacker can relay: the fake page asks for the 6 digits, you type them, the attacker submits them to real AWS within 30 s → signed in. TOTP protects against a leaked password, not against phishing.
+2. Why is a second MFA device more important in this account than in an old-style account with root?
+   - [owner] If this one breaks, no passkey is left. Has a backup email — unsure if it helps.
+   - [agent] Correct. Old-style root had a recovery flow (email + phone verification); the new experience docs say losing all MFA devices = account unrecoverable. Whether a backup email helps is not stated — do not rely on it.
+3. Why not press "Activate advanced features"?
+   - [owner] It turns the Free plan into Paid; advanced features are not needed; IAM is not needed because we work through the CLI.
+   - [agent] Partly. Activation requires upgrading to Paid first (credits start burning); not mentioned: it is irreversible and removes spend limits. Misconception: the CLI does not bypass IAM — every API call, from console or CLI, is authorized by IAM; `aws login` gives temporary credentials of an IAM role. We don't need IAM *users*, not IAM itself.
+
+## 2026-12-14 — AWS CLI profile via `aws login`
+
+1. `aws logout --profile padel`, then `get-caller-identity --profile padel` — what happens?
+   - [owner] Nothing shown, we are logged out; unsure whether data remains.
+   - [agent] Correct. Logout deletes the cached tokens; the `[profile padel]` section only points at the session, it holds no keys → credentials error with a hint to run `aws login`.
+2. Which is dangerous in a public repo: `~/.aws/config` or a file from `~/.aws/login/cache/`?
+   - [owner] Looked at both: cache has tokens, config has only the session ARN, profile name and region.
+   - [agent] Correct, and checked by hand. Cache = temporary keys + refresh token (anyone holding it is you until it expires). Config = no secrets, but exposes account ID and role name.
+3. Why is a full-admin role via `aws login` safer than an admin IAM user with access keys?
+   - [owner] Could not name a reason; IAM user is configurable, here we got some full role.
+   - [agent] Question was unfair — keys vs roles had not been explained. Reasons: temporary keys expire (access keys live until revoked); getting them requires password + MFA every login (access keys bypass MFA); nothing long-lived to rotate or leak. Owner's point is valid as a trade-off: an IAM user can be given narrower rights; here the role is full admin by design of the new experience.
