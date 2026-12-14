@@ -1,0 +1,25 @@
+// Package httpapi holds the HTTP handlers and the router of the service.
+package httpapi
+
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+)
+
+// NewRouter returns the service's HTTP handler with all routes registered.
+func NewRouter() http.Handler {
+	mux := http.NewServeMux()
+	// "GET /health": method in the pattern (Go 1.22+). Other methods get 405 automatically.
+	mux.HandleFunc("GET /health", health)
+	return mux
+}
+
+func health(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	// Status and headers are already sent: on error we can only log it.
+	if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
+		log.Printf("health: write response: %v", err)
+	}
+}
