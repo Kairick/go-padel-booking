@@ -1,0 +1,30 @@
+# Local development only: `make up` / `make down`.
+services:
+  api:
+    build: .
+    environment:
+      LOG_FORMAT: json # one JSON object per line, as in production
+    ports:
+      - "127.0.0.1:8080:8080" # reachable only from this machine
+    depends_on:
+      db:
+        condition: service_healthy # start api after the database accepts connections
+
+  db:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: padel
+      POSTGRES_PASSWORD: padel # local-only password, not a secret: the port is bound to 127.0.0.1
+      POSTGRES_DB: padel
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql # data survives `make down`; `docker compose down -v` deletes it
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U padel -d padel"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  db-data:
