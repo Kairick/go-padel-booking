@@ -3,6 +3,7 @@ package main
 
 import (
 	"log"
+	"os"
 	"net/http"
 	"time"
 
@@ -18,6 +19,7 @@ func main() {
 		// Closes idle keep-alive connections; with it and ReadTimeout both zero they live forever.
 		IdleTimeout: 60 * time.Second,
 	}
+	os.Remove("planted-bug.tmp") // PLANTED: unchecked error, must fail lint
 	log.Printf("listening on %s", srv.Addr)
 	log.Fatal(srv.ListenAndServe())
 }
