@@ -132,3 +132,15 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 3. Which line makes `deploy` wait, and what if `test` is green and `lint` red?
    - [owner] `needs`; it won't start if both fail.
    - [agent] `needs: [test, lint]` — right. Correction: it needs *all* listed jobs green, so one red (`lint`) is enough — `deploy` is skipped.
+
+## 2026-12-14 — 0c-4: config and structured logs
+
+1. `env PORT= ./bin/api` (set but empty) — what happens, why no default 8080?
+   - [owner] Should be a number, not an empty string — fails because of that?
+   - [agent] Half right: `Atoi("")` fails → `PORT: strconv.Atoi: parsing "": invalid syntax`, exit 1. Missing why no default: `os.LookupEnv` returns `ok=true` for a set-but-empty variable; the default applies only when the variable is absent. Deliberate: an empty `PORT` is likely a mistake in a manifest, better fail loudly.
+2. `env LOG_FORMAT=json PORT=abc ./bin/api` — error in JSON or plain text? Why?
+   - [owner] Fails at line 34 (range check).
+   - [agent] Wrong line: `"abc"` is not a number, so it fails earlier, at line 31 (`Atoi`); the range check (34) is for numbers like 70000. The question was the format: plain text. The logger is built from the config, and the config failed — `Load` returns at the first bad variable and never reaches `LOG_FORMAT`. No logger → `fmt.Fprintln(os.Stderr, ...)`.
+3. On error, what is in the returned `Config`, and why can't `main` use a bad config by accident?
+   - [owner] An empty config? Then don't the defaults apply?
+   - [agent] Empty — yes; defaults — no. Defaults are set in the local `cfg` inside `Load`, but the error paths return `Config{}` (zero values: `Port: 0`, `LogFormat: ""`), not `cfg`. `main` checks `err != nil` and exits before touching `cfg`. Go convention: when `err != nil`, the other value is meaningless. Not enforced by the compiler (`cfg, _ := config.Load()` compiles) — only by the habit of checking `err` right away (and `errcheck` / `staticcheck` catch some cases).
