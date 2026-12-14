@@ -18,7 +18,7 @@ func NewRouter() http.Handler {
 func health(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	// Status and headers are already sent: on error we can only log it.
+	// Status and headers are already committed (may still be buffered, but can no longer change): on error we can only log it.
 	if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
 		log.Printf("health: write response: %v", err)
 	}

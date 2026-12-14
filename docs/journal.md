@@ -91,3 +91,4 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Codex review of PR #2: (1) no `IdleTimeout`/`ReadTimeout` → idle keep-alive connections never closed — fixed, `IdleTimeout: 60s`; (2) router comment ignored that `GET` also serves `HEAD` — fixed. Re-checked: build/test/lint green, `GET` and `HEAD /health` 200.
 - [owner] Read the diff, asked 2 questions in the PR (import path of `internal`, anonymous struct slice literal); [agent] answered there. Quiz in `docs/quiz.md`.
 - [agent] Verified quiz claims by hand: importing `internal/httpapi` from another module → compile error `use of internal package ... not allowed`; `DELETE /health` → 405, nothing in the log.
+- [agent] Comment fix after owner questions: status/headers are "committed" after `WriteHeader`, not "sent" — `net/http` buffers the response.
