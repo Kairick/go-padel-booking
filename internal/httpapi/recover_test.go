@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"log/slog"
@@ -12,27 +13,41 @@ import (
 	"testing"
 )
 
+// result of one request through serveOnce.
+type result struct {
+	resp  *http.Response // nil if the request failed
+	body  string
+	err   error // error of the request or of reading the body
+	ran   bool  // the handler was called
+	lines []map[string]any
+}
+
 // serveOnce runs h behind logRequests and recoverPanics on a real HTTP server,
-// makes one GET request and returns the response (nil if the connection broke) and the log lines.
-func serveOnce(t *testing.T, h http.HandlerFunc) (*http.Response, []map[string]any) {
+// makes one GET request and returns what the client got and the log lines.
+func serveOnce(t *testing.T, h http.HandlerFunc) result {
 	t.Helper()
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
 
-	srv := httptest.NewUnstartedServer(logRequests(logger, recoverPanics(logger, h)))
+	var res result
+	wrapped := func(w http.ResponseWriter, r *http.Request) {
+		res.ran = true
+		h(w, r)
+	}
+	srv := httptest.NewUnstartedServer(logRequests(logger, recoverPanics(logger, http.HandlerFunc(wrapped))))
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // silence net/http's own panic log
 	srv.Start()
 
 	resp, err := http.Get(srv.URL)
 	if err == nil {
-		_, _ = io.ReadAll(resp.Body)
+		var b []byte
+		b, err = io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-	} else {
-		resp = nil
+		res.resp, res.body = resp, string(b)
 	}
-	srv.Close() // waits for the handler to finish, so buf is complete and safe to read
+	res.err = err
+	srv.Close() // waits for the handler to finish, so buf and res.ran are complete and safe to read
 
-	var lines []map[string]any
 	for _, raw := range bytes.Split(bytes.TrimSpace(buf.Bytes()), []byte("\n")) {
 		if len(raw) == 0 {
 			continue
@@ -41,9 +56,9 @@ func serveOnce(t *testing.T, h http.HandlerFunc) (*http.Response, []map[string]a
 		if err := json.Unmarshal(raw, &line); err != nil {
 			t.Fatalf("bad log line %q: %v", raw, err)
 		}
-		lines = append(lines, line)
+		res.lines = append(res.lines, line)
 	}
-	return resp, lines
+	return res
 }
 
 // findLine returns the first log line with the given msg, or nil.
@@ -58,12 +73,16 @@ func findLine(lines []map[string]any, msg string) map[string]any {
 
 func TestRecoverPanics(t *testing.T) {
 	t.Run("panic before response: client gets 500", func(t *testing.T) {
-		resp, lines := serveOnce(t, func(http.ResponseWriter, *http.Request) {
+		res := serveOnce(t, func(http.ResponseWriter, *http.Request) {
 			panic("boom")
 		})
+		resp, lines := res.resp, res.lines
 
-		if resp == nil || resp.StatusCode != http.StatusInternalServerError {
-			t.Fatalf("response = %v, want status 500", resp)
+		if res.err != nil || resp.StatusCode != http.StatusInternalServerError {
+			t.Fatalf("response = %v, err = %v, want status 500", resp, res.err)
+		}
+		if res.body != "Internal Server Error\n" {
+			t.Errorf("body = %q, want %q", res.body, "Internal Server Error\n")
 		}
 		p := findLine(lines, "panic")
 		if p == nil || p["level"] != "ERROR" || p["err"] != "boom" {
@@ -78,13 +97,14 @@ func TestRecoverPanics(t *testing.T) {
 	})
 
 	t.Run("panic after headers: client keeps its status", func(t *testing.T) {
-		resp, lines := serveOnce(t, func(w http.ResponseWriter, _ *http.Request) {
+		res := serveOnce(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
 			panic("late")
 		})
+		resp, lines := res.resp, res.lines
 
-		if resp == nil || resp.StatusCode != http.StatusAccepted {
-			t.Fatalf("response = %v, want status 202", resp)
+		if res.err != nil || resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("response = %v, err = %v, want status 202", resp, res.err)
 		}
 		if p := findLine(lines, "panic"); p == nil || p["err"] != "late" {
 			t.Errorf("panic log line = %v, want err late", p)
@@ -95,27 +115,31 @@ func TestRecoverPanics(t *testing.T) {
 	})
 
 	t.Run("ErrAbortHandler is passed on", func(t *testing.T) {
-		resp, lines := serveOnce(t, func(http.ResponseWriter, *http.Request) {
+		res := serveOnce(t, func(http.ResponseWriter, *http.Request) {
 			panic(http.ErrAbortHandler)
 		})
 
-		if resp != nil {
-			t.Errorf("got a response with status %d, want the connection aborted", resp.StatusCode)
+		// The handler must have run, and the client must see the connection closed without a response.
+		if !res.ran {
+			t.Fatal("handler did not run")
 		}
-		if p := findLine(lines, "panic"); p != nil {
+		if res.resp != nil || !errors.Is(res.err, io.EOF) {
+			t.Errorf("response = %v, err = %v, want no response and io.EOF", res.resp, res.err)
+		}
+		if p := findLine(res.lines, "panic"); p != nil {
 			t.Errorf("unexpected panic log line for a deliberate abort: %v", p)
 		}
 	})
 
 	t.Run("no panic: untouched", func(t *testing.T) {
-		resp, lines := serveOnce(t, func(w http.ResponseWriter, _ *http.Request) {
+		res := serveOnce(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusTeapot)
 		})
 
-		if resp == nil || resp.StatusCode != http.StatusTeapot {
-			t.Fatalf("response = %v, want status 418", resp)
+		if res.err != nil || res.resp.StatusCode != http.StatusTeapot {
+			t.Fatalf("response = %v, err = %v, want status 418", res.resp, res.err)
 		}
-		if p := findLine(lines, "panic"); p != nil {
+		if p := findLine(res.lines, "panic"); p != nil {
 			t.Errorf("unexpected panic log line: %v", p)
 		}
 	})
