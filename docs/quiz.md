@@ -156,3 +156,15 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 3. Why does the recorder need `WroteHeader` if `net/http` ignores a second `WriteHeader` itself?
    - [owner] To know whether to add the parameter or not? Not sure.
    - [agent] Close in spirit, explanation: `net/http` ignores the second call for the client, but our method still runs and would overwrite the field → client got 202, log says 500. The flag repeats `net/http`'s own (private) flag so our copy matches what was really sent.
+
+## 2026-12-14 — 0c-5b: recover panics
+
+1. What happens on a panic if the `defer func() {...}()` line in `recoverPanics` is moved after `next.ServeHTTP(rec, r)`?
+   - [owner] The client gets a response and nobody sees the panic.
+   - [agent] Wrong. `defer` registers the function when the `defer` line runs. The panic happens inside `next.ServeHTTP`, so that line is never reached and there is no `recover`. The panic goes up past our middleware to `net/http`, which writes it to its own log (not slog) and drops the connection: the client gets no response (EOF). `logRequests` still logs the request (its `defer` is registered earlier). Without a panic the moved `defer` runs on a normal return, `recover()` gives `nil`, and nothing happens.
+2. A handler does `panic("boom")` before the response starts. Which log lines appear, in what order?
+   - [owner] Don't know.
+   - [agent] First `panic` (ERROR, with the stack), then `request status=500`. Deferred functions run while the stack unwinds, from the inner layer outward, like nested `try/finally` in Python. The inner layer is `recoverPanics`: it logs the panic and sends 500, then returns normally. Then the outer layer, `logRequests`, runs its `defer` and logs the request with the status the recorder saw, 500.
+3. What does the client get if the panic is recovered but there is neither `http.Error` nor a connection abort? Why is that worse than no middleware?
+   - [owner] 200.
+   - [agent] Correct: nothing was written, so `net/http` sends the default `200 OK` with an empty body. That is worse because, without the middleware, the dropped connection at least tells the client it was an error; here the client believes the request succeeded.
