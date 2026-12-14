@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false # don't leave the git token on the runner
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod # same Go as locally
@@ -28,6 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false # don't leave the git token on the runner
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod

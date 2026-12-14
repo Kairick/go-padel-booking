@@ -68,7 +68,7 @@ Done by hand first; automate a step only when the manual version starts to hurt.
 ## Commands
 
 Local (Makefile):
-- `make build` — binary to `bin/api`
+- `make build` — binary `bin/api` from `./cmd/api` (CI runs `go build ./...`: compiles all packages, keeps no binary)
 - `make vet` — `go vet ./...`
 - `make test` — `go test -race ./...`
 - `make lint` — `golangci-lint run`
