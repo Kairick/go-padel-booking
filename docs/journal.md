@@ -135,3 +135,6 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Options: `defer` only in `logRequests` / separate `recoverPanics` middleware (`defer` + `recover` → 500) / leave as is. Recommended separate middleware.
 - [owner] Chose separate middleware. Why: "more correct from an engineering point of view." Owner writes the `defer`/`recover` block; agent the rest.
 - [agent] Chain `logRequests → recoverPanics → mux`; tests through a real server (`httptest.NewUnstartedServer`, `srv.Close()` before reading the log buffer — waits for the handler, no data race). Validated against a private reference: passes (also `-race -count=3`); each broken variant (no re-panic of `ErrAbortHandler`, no 500, no ERROR log, empty stub) fails a test.
+- [owner] Wrote the `defer`/`recover` block. Along the way: empty `if` for `ErrAbortHandler` (abort swallowed, logged as an error, client got 200); log + 500 placed inside that `if` (logic inverted: ordinary panics swallowed silently, client got 200); typo `strck` in the log key — each caught by a test.
+- [agent] Lesson shown by the tests: a recovered panic without a response gives the client `200 OK` — worse than the dropped connection before.
+- [agent] Verified: `make build vet test lint` green, `-race -count=3` green, same as the reference; real run: 200 / 405 / 404 lines unchanged.
