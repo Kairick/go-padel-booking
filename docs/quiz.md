@@ -144,3 +144,15 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 3. On error, what is in the returned `Config`, and why can't `main` use a bad config by accident?
    - [owner] An empty config? Then don't the defaults apply?
    - [agent] Empty — yes; defaults — no. Defaults are set in the local `cfg` inside `Load`, but the error paths return `Config{}` (zero values: `Port: 0`, `LogFormat: ""`), not `cfg`. `main` checks `err != nil` and exits before touching `cfg`. Go convention: when `err != nil`, the other value is meaningless. Not enforced by the compiler (`cfg, _ := config.Load()` compiles) — only by the habit of checking `err` right away (and `errcheck` / `staticcheck` catch some cases).
+
+## 2026-12-14 — 0c-5: request-logging middleware
+
+1. A handler calls `w.WriteHeader(404)`. Which file and method actually runs, and why?
+   - [owner] Didn't quite get the question; it goes to the client and to the log.
+   - [agent] Result right, path missing. It runs `statusRecorder.WriteHeader` in `internal/httpapi/status_recorder.go`, because the middleware passed `rec` instead of the real `w` (`next.ServeHTTP(rec, r)`). The handler only knows "some `http.ResponseWriter`" (interface), so it cannot tell. The method stores 404 (→ log via `Status()`) and forwards to the real writer (→ client).
+2. What does the client get and what is logged if `r.ResponseWriter.WriteHeader(code)` is removed from `WriteHeader`?
+   - [owner] An error: it would contradict the function signature.
+   - [agent] Wrong. It compiles: `WriteHeader` returns nothing, removing a call breaks no signature. The bug is in behaviour, seen today: the log says 405 (field updated), the client gets 200 (real writer never got the status, `net/http` sent the default). Caught by `TestHealth`, which checks the client's response.
+3. Why does the recorder need `WroteHeader` if `net/http` ignores a second `WriteHeader` itself?
+   - [owner] To know whether to add the parameter or not? Not sure.
+   - [agent] Close in spirit, explanation: `net/http` ignores the second call for the client, but our method still runs and would overwrite the field → client got 202, log says 500. The flag repeats `net/http`'s own (private) flag so our copy matches what was really sent.

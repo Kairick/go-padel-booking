@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -17,7 +18,7 @@ func TestHealth(t *testing.T) {
 		{"POST is not allowed", http.MethodPost, http.StatusMethodNotAllowed},
 	}
 
-	router := NewRouter()
+	router := NewRouter(slog.New(slog.DiscardHandler))
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(tt.method, "/health", nil)
