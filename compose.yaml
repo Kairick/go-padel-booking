@@ -21,7 +21,8 @@ services:
     volumes:
       - db-data:/var/lib/postgresql # data survives `make down`; `docker compose down -v` deletes it
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U padel -d padel"]
+      # TCP, not the socket: during first init Postgres runs a temporary socket-only server.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U padel -d padel"]
       interval: 2s
       timeout: 3s
       retries: 15
