@@ -1,7 +1,10 @@
-.PHONY: build test lint run
+.PHONY: build vet test lint run
 
 build:
 	go build -o bin/api ./cmd/api
+
+vet:
+	go vet ./...
 
 test:
 	go test -race ./...

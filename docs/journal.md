@@ -92,3 +92,13 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [owner] Read the diff, asked 2 questions in the PR (import path of `internal`, anonymous struct slice literal); [agent] answered there. Quiz in `docs/quiz.md`.
 - [agent] Verified quiz claims by hand: importing `internal/httpapi` from another module → compile error `use of internal package ... not allowed`; `DELETE /health` → 405, nothing in the log.
 - [agent] Comment fix after owner questions: status/headers are "committed" after `WriteHeader`, not "sent" — `net/http` buffers the response.
+
+## 2026-12-14 — Stage 0c-3: CI in GitHub Actions (issue #3)
+
+- [agent] Options: CI calls `make` / commands written in the workflow / hybrid (`make` + lint action). Recommended hybrid first.
+- [owner] Asked how stages/dependencies work; [agent] explained jobs (parallel, independent VMs) vs steps (sequential), `needs:` for a later deploy stage.
+- [owner] Chose commands directly in the workflow. Why: "CI should be readable on its own, without jumping to the Makefile." [agent] Changed recommendation to match; this is also the common pattern in Go projects on GitHub.
+- [agent] Two jobs: `test` (build, vet, test -race) and `lint` (golangci-lint-action v9, golangci-lint v2.16.0). Go version from `go.mod`. `permissions: contents: read`. Added `make vet`; filled "Commands" in CLAUDE.md with a note to keep Makefile and CI in sync.
+- [agent] Verified: CI green on PR #4 (`test` 40 s, `lint` 32 s, run in parallel). Planted bug (unchecked `os.Remove` in `main.go`) → `lint` red with annotation on `cmd/api/main.go:22`, `test` still green (compiles, `go vet` does not check unchecked errors). Reverted with `git revert`, no force-push.
+- [agent] Codex review of PR #4: (1) `persist-credentials: false` on checkout — fixed; (2) CLAUDE.md: `make build` ≠ CI `go build ./...` — clarified; (3) pin actions to commit SHAs — hardening trade-off, left to owner.
+- [owner] SHA pinning of actions: keep tags for now (read-only workflow, no secrets, 2 of 3 actions are GitHub's own). Possible later task: SHA pins + Dependabot.
