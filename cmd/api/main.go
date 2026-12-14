@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -14,20 +15,22 @@ import (
 )
 
 func main() {
-	// main only reports the error and sets the exit code; the work is in run.
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+	cfg, err := config.Load()
+	if err != nil {
+		// No logger yet: its level and format come from this config.
+		fmt.Fprintln(os.Stderr, "error: load config:", err)
+		os.Exit(1)
+	}
+	slog.SetDefault(newLogger(cfg))
+
+	// From here on errors go through slog, so they follow LOG_FORMAT.
+	if err := run(cfg); err != nil {
+		slog.Error("server stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	cfg, err := config.Load()
-	if err != nil {
-		return fmt.Errorf("load config: %w", err)
-	}
-	slog.SetDefault(newLogger(cfg))
-
+func run(cfg config.Config) error {
 	srv := &http.Server{
 		Addr:    ":" + strconv.Itoa(cfg.Port),
 		Handler: httpapi.NewRouter(),
@@ -36,8 +39,13 @@ func run() error {
 		// Closes idle keep-alive connections; with it and ReadTimeout both zero they live forever.
 		IdleTimeout: 60 * time.Second,
 	}
-	slog.Info("listening", "addr", srv.Addr)
-	return srv.ListenAndServe()
+	// Bind the port first, so "listening" is logged only when it is really true.
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return err
+	}
+	slog.Info("listening", "addr", ln.Addr().String())
+	return srv.Serve(ln)
 }
 
 // newLogger builds a text (for people) or JSON (for machines) logger to stdout.

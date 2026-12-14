@@ -35,6 +35,7 @@ func TestLoad(t *testing.T) {
 		{name: "port empty", env: map[string]string{"PORT": ""}, wantErr: "PORT"},
 		{name: "port out of range", env: map[string]string{"PORT": "70000"}, wantErr: "PORT"},
 		{name: "bad level", env: map[string]string{"LOG_LEVEL": "verbose"}, wantErr: "LOG_LEVEL"},
+		{name: "level with offset", env: map[string]string{"LOG_LEVEL": "INFO+100"}, wantErr: "LOG_LEVEL"},
 		{name: "bad format", env: map[string]string{"LOG_FORMAT": "xml"}, wantErr: "LOG_FORMAT"},
 	}
 

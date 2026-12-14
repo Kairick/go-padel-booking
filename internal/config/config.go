@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
+	"strings"
 )
 
 // Config holds all settings of the service.
@@ -36,9 +37,18 @@ func Load() (Config, error) {
 	}
 
 	if v, ok := os.LookupEnv("LOG_LEVEL"); ok {
-		// slog.Level parses "debug", "info", "warn", "error" (any case).
-		if err := cfg.LogLevel.UnmarshalText([]byte(v)); err != nil {
-			return Config{}, fmt.Errorf("LOG_LEVEL: %w", err)
+		// Explicit list: slog.Level.UnmarshalText would also accept offsets like "INFO+100".
+		switch strings.ToLower(v) {
+		case "debug":
+			cfg.LogLevel = slog.LevelDebug
+		case "info":
+			cfg.LogLevel = slog.LevelInfo
+		case "warn":
+			cfg.LogLevel = slog.LevelWarn
+		case "error":
+			cfg.LogLevel = slog.LevelError
+		default:
+			return Config{}, fmt.Errorf("LOG_LEVEL: %q, want debug, info, warn or error", v)
 		}
 	}
 
