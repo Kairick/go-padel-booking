@@ -78,3 +78,17 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [owner] Commit email: GitHub noreply of the personal account Kairick, set per-repo only; global config (work) untouched.
 - [agent → owner] License MIT ("doesn't matter much"). Repo under GitHub account Kairick.
 - [owner] Accepted one exception to the pipeline: the initial commit goes straight to `main` (no branches/PRs exist yet). Everything after — issue → branch → PR.
+- [owner] Global git email → Kairick noreply; Polydom folders (`~/Documents/polydom/`, `~/docs/polydom/`) get the work email via `includeIf` (`~/.gitconfig-polydom`). [agent] Checked on una-api, una-harness, this repo and a fresh repo elsewhere.
+
+## 2026-12-14 — Stage 0c-2: Go module, layout, /health (issue #1)
+
+- [agent → owner] Rest of 0c split into: 0c-2 module + `/health` + Makefile, 0c-3 CI, 0c-4 config + `slog`, 0c-5 Docker + compose with PostgreSQL. 0c-1 journal entries committed in this branch (no pushes to `main`).
+- [agent] Router options: standard `net/http` / chi / gin-echo. Recommended `net/http`.
+- [owner] Chose standard `net/http`. Why: "it got better in recent versions; we can write our own middleware and understand how it works."
+- [agent] Layout `cmd/api` + `internal/httpapi`; port hardcoded `:8080` until 0c-4; `ReadHeaderTimeout` on the server (Slowloris).
+- [agent] Verified: `make build test lint` green; `curl` → `GET /health` 200 `{"status":"ok"}`, `POST` 405, unknown path 404.
+- [agent] Finding: the 405 response has `Allow: GET, HEAD` — a `GET` pattern in `ServeMux` also serves `HEAD`.
+- [agent] Codex review of PR #2: (1) no `IdleTimeout`/`ReadTimeout` → idle keep-alive connections never closed — fixed, `IdleTimeout: 60s`; (2) router comment ignored that `GET` also serves `HEAD` — fixed. Re-checked: build/test/lint green, `GET` and `HEAD /health` 200.
+- [owner] Read the diff, asked 2 questions in the PR (import path of `internal`, anonymous struct slice literal); [agent] answered there. Quiz in `docs/quiz.md`.
+- [agent] Verified quiz claims by hand: importing `internal/httpapi` from another module → compile error `use of internal package ... not allowed`; `DELETE /health` → 405, nothing in the log.
+- [agent] Comment fix after owner questions: status/headers are "committed" after `WriteHeader`, not "sent" — `net/http` buffers the response.

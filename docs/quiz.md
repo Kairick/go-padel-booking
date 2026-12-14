@@ -94,3 +94,29 @@ Guess before run:
 3. Why is a full-admin role via `aws login` safer than an admin IAM user with access keys?
    - [owner] Could not name a reason; IAM user is configurable, here we got some full role.
    - [agent] Question was unfair — keys vs roles had not been explained. Reasons: temporary keys expire (access keys live until revoked); getting them requires password + MFA every login (access keys bypass MFA); nothing long-lived to rotate or leak. Owner's point is valid as a trade-off: an IAM user can be given narrower rights; here the role is full admin by design of the new experience.
+
+## 2026-12-14 — Repository setup
+
+1. New pet project in another folder, `git commit` without setup — which email?
+   - [owner] The global one — Polydom's. Would rather make the personal one global (not writing to Polydom now).
+   - [agent] Correct: per-repo `user.email` lives in that repo's `.git/config`; elsewhere the global one applies.
+2. Why `*.tfstate` is ignored but `.terraform.lock.hcl` is committed?
+   - [owner] Thought the lock file should be ignored too, like a venv; or it just gets regenerated on clone.
+   - [agent] Wrong — mixed up two files. `.terraform/` = downloaded provider binaries ≈ `.venv` → ignored. `.terraform.lock.hcl` = exact provider versions + checksums ≈ `uv.lock` / `poetry.lock` → committed, so the owner, the agent and CI get the same provider. Without it `init` picks the newest version allowed by constraints — silent drift. `tfstate` = state with secrets → ignored. (Owner had this right in the 0a quiz.)
+3. Why did the first commit go straight to `main`?
+   - [owner] To initialize; another branch can't be created there — a GitHub rule.
+   - [agent] Partly. Not a GitHub rule: a branch is a pointer to a commit, and a PR merges one branch into another existing one. With zero commits there is no `main` to target, so a PR has nothing to merge into.
+
+## 2026-12-14 — 0c-2: Go module, layout, /health
+
+1. Another project imports `github.com/Kairick/go-padel-booking/internal/httpapi` — what happens and when?
+   - [owner] It will try to pull it from GitHub and import it.
+   - [agent] Half right. `go get` does download the module (the repo is public), but the build fails at compile time: `use of internal package ... not allowed`. Only code inside the tree rooted at the parent of `internal/` (here: the whole module) may import it. Enforced by the compiler, unlike Python's `_` convention.
+2. Router gets `mux.HandleFunc("POST /health", ...)`. What do `POST /health` and `DELETE /health` return?
+   - [owner] POST runs its handler; DELETE returns 405 and a line is written to the log.
+   - [agent] POST and 405 correct. No log line: `ServeMux` answers 405 itself and logs nothing; our code logs nothing either. What does change: `Allow: GET, HEAD, POST`.
+3. `health` sleeps 5 s; two clients call `/health` at once. When does the second get its answer?
+   - [owner] After 5 seconds, requests run concurrently.
+   - [agent] Correct: `net/http` serves each request in its own goroutine, both answer after ~5 s.
+
+PR comments [owner] (answered in the PR): import path of our own `internal` package (`cmd/api/main.go:9`); slice of anonymous struct literal in the test table (`router_test.go:11–18`). [agent] First reply misread line 18, corrected.
