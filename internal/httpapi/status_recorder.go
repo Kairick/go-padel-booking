@@ -20,11 +20,13 @@ func (r *statusRecorder) Status() int {
 }
 
 func (r *statusRecorder) WriteHeader(code int) {
+	// Forward first: net/http panics on an invalid code (e.g. 0), and then
+	// nothing was sent, so nothing must be recorded.
+	r.ResponseWriter.WriteHeader(code)
 	if !r.WroteHeader {
 		r.RecordStatus = code
 		r.WroteHeader = true
 	}
-	r.ResponseWriter.WriteHeader(code)
 }
 
 func (r *statusRecorder) Write(b []byte) (int, error) {

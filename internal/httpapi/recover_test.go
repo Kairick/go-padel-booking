@@ -96,21 +96,42 @@ func TestRecoverPanics(t *testing.T) {
 		}
 	})
 
-	t.Run("panic after headers: client keeps its status", func(t *testing.T) {
+	t.Run("panic after response started: connection aborted", func(t *testing.T) {
 		res := serveOnce(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte("partial"))
+			_ = http.NewResponseController(w).Flush() // status and part of the body reach the client
 			panic("late")
 		})
-		resp, lines := res.resp, res.lines
 
-		if res.err != nil || resp.StatusCode != http.StatusAccepted {
-			t.Fatalf("response = %v, err = %v, want status 202", resp, res.err)
+		// The client got 202, but the body is cut off: an error, not a "successful" response.
+		if res.resp == nil || res.resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("response = %v, err = %v, want status 202", res.resp, res.err)
 		}
-		if p := findLine(lines, "panic"); p == nil || p["err"] != "late" {
+		if !errors.Is(res.err, io.ErrUnexpectedEOF) {
+			t.Errorf("body read err = %v, want io.ErrUnexpectedEOF", res.err)
+		}
+		if strings.Contains(res.body, "Internal Server Error") {
+			t.Errorf("body = %q, 500 text must not be appended to a started response", res.body)
+		}
+		if p := findLine(res.lines, "panic"); p == nil || p["err"] != "late" {
 			t.Errorf("panic log line = %v, want err late", p)
 		}
-		if req := findLine(lines, "request"); req == nil || req["status"] != float64(202) {
+		if req := findLine(res.lines, "request"); req == nil || req["status"] != float64(202) {
 			t.Errorf("request log line = %v, want status 202", req)
+		}
+	})
+
+	t.Run("invalid status code: client gets 500", func(t *testing.T) {
+		res := serveOnce(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(0) // net/http panics on it
+		})
+
+		if res.err != nil || res.resp.StatusCode != http.StatusInternalServerError {
+			t.Fatalf("response = %v, err = %v, want status 500", res.resp, res.err)
+		}
+		if req := findLine(res.lines, "request"); req == nil || req["status"] != float64(500) {
+			t.Errorf("request log line = %v, want status 500", req)
 		}
 	})
 
