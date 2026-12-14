@@ -88,3 +88,6 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Layout `cmd/api` + `internal/httpapi`; port hardcoded `:8080` until 0c-4; `ReadHeaderTimeout` on the server (Slowloris).
 - [agent] Verified: `make build test lint` green; `curl` → `GET /health` 200 `{"status":"ok"}`, `POST` 405, unknown path 404.
 - [agent] Finding: the 405 response has `Allow: GET, HEAD` — a `GET` pattern in `ServeMux` also serves `HEAD`.
+- [agent] Codex review of PR #2: (1) no `IdleTimeout`/`ReadTimeout` → idle keep-alive connections never closed — fixed, `IdleTimeout: 60s`; (2) router comment ignored that `GET` also serves `HEAD` — fixed. Re-checked: build/test/lint green, `GET` and `HEAD /health` 200.
+- [owner] Read the diff, asked 2 questions in the PR (import path of `internal`, anonymous struct slice literal); [agent] answered there. Quiz in `docs/quiz.md`.
+- [agent] Verified quiz claims by hand: importing `internal/httpapi` from another module → compile error `use of internal package ... not allowed`; `DELETE /health` → 405, nothing in the log.

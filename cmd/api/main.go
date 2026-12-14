@@ -15,6 +15,8 @@ func main() {
 		Handler: httpapi.NewRouter(),
 		// Without it a client can hold a connection open by sending headers slowly (Slowloris).
 		ReadHeaderTimeout: 5 * time.Second,
+		// Closes idle keep-alive connections; with it and ReadTimeout both zero they live forever.
+		IdleTimeout: 60 * time.Second,
 	}
 	log.Printf("listening on %s", srv.Addr)
 	log.Fatal(srv.ListenAndServe())

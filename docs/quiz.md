@@ -106,3 +106,17 @@ Guess before run:
 3. Why did the first commit go straight to `main`?
    - [owner] To initialize; another branch can't be created there — a GitHub rule.
    - [agent] Partly. Not a GitHub rule: a branch is a pointer to a commit, and a PR merges one branch into another existing one. With zero commits there is no `main` to target, so a PR has nothing to merge into.
+
+## 2026-12-14 — 0c-2: Go module, layout, /health
+
+1. Another project imports `github.com/Kairick/go-padel-booking/internal/httpapi` — what happens and when?
+   - [owner] It will try to pull it from GitHub and import it.
+   - [agent] Half right. `go get` does download the module (the repo is public), but the build fails at compile time: `use of internal package ... not allowed`. Only code inside the tree rooted at the parent of `internal/` (here: the whole module) may import it. Enforced by the compiler, unlike Python's `_` convention.
+2. Router gets `mux.HandleFunc("POST /health", ...)`. What do `POST /health` and `DELETE /health` return?
+   - [owner] POST runs its handler; DELETE returns 405 and a line is written to the log.
+   - [agent] POST and 405 correct. No log line: `ServeMux` answers 405 itself and logs nothing; our code logs nothing either. What does change: `Allow: GET, HEAD, POST`.
+3. `health` sleeps 5 s; two clients call `/health` at once. When does the second get its answer?
+   - [owner] After 5 seconds, requests run concurrently.
+   - [agent] Correct: `net/http` serves each request in its own goroutine, both answer after ~5 s.
+
+PR comments [owner] (answered in the PR): import path of our own `internal` package (`cmd/api/main.go:9`); slice of anonymous struct literal in the test table (`router_test.go:11–18`). [agent] First reply misread line 18, corrected.

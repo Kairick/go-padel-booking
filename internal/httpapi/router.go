@@ -10,7 +10,7 @@ import (
 // NewRouter returns the service's HTTP handler with all routes registered.
 func NewRouter() http.Handler {
 	mux := http.NewServeMux()
-	// "GET /health": method in the pattern (Go 1.22+). Other methods get 405 automatically.
+	// "GET /health": method in the pattern (Go 1.22+). It also serves HEAD; other methods get 405 automatically.
 	mux.HandleFunc("GET /health", health)
 	return mux
 }
