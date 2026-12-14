@@ -1,0 +1,9 @@
+# Not needed to build the image; keeps the build context small and secrets out.
+.git
+.github
+bin
+docs
+deploy
+.env
+.env.*
+*.md

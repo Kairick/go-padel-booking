@@ -73,9 +73,13 @@ Local (Makefile):
 - `make test` — `go test -race ./...`
 - `make lint` — `golangci-lint run`
 - `make run` — server on `:8080`, check with `curl -i localhost:8080/health`
+- `make up` — `docker compose up --build -d`: `api` (image from `Dockerfile`) + `db` (PostgreSQL 19,
+  user/password/db `padel`, local only), both bound to `127.0.0.1` (8080, 5432). Logs: `docker compose logs api`;
+  psql: `docker compose exec db psql -U padel -d padel`
+- `make down` — `docker compose down`; DB data stays in the `db-data` volume (`docker compose down -v` deletes it)
 
 CI (`.github/workflows/ci.yml`) writes the same commands directly, by owner's choice (journal 0c-3):
-keep the two in sync when changing either. compose up/down — stage 0c-6.
+keep the two in sync when changing either. CI also builds the Docker image (`docker` job).
 
 Env vars (`internal/config`): `PORT` (8080), `LOG_LEVEL` (info: debug/info/warn/error),
 `LOG_FORMAT` (text: text/json). Invalid value → error and exit code 1. In fish: `env PORT=9090 make run`.
@@ -84,6 +88,8 @@ Env vars (`internal/config`): `PORT` (8080), `LOG_LEVEL` (info: debug/info/warn/
 
 Decided at briefs; record each decision here with a link to its journal entry.
 - Go 1.27.5 (brew); golangci-lint 2.16.0 (brew)
+- Docker image: multi-stage, `golang:1.27.5-alpine` → `distroless/static-debian13:nonroot` (~9 MB, no shell);
+  local PostgreSQL 19 via compose, password in `compose.yaml` (local only). See journal 0c-6.
 - Local Kubernetes: kind 0.33.0 (node k8s 1.37.0); kubectl 1.37.4 from brew
   (`/usr/local/bin/kubectl` symlink replaced — OrbStack updates may restore its own 1.33)
 - IaC: Terraform 1.17.3 (hashicorp tap)

@@ -1,4 +1,4 @@
-.PHONY: build vet test lint run
+.PHONY: build vet test lint run up down
 
 build:
 	go build -o bin/api ./cmd/api
@@ -14,3 +14,9 @@ lint:
 
 run:
 	go run ./cmd/api
+
+up:
+	docker compose up --build -d
+
+down:
+	docker compose down

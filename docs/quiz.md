@@ -168,3 +168,15 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 3. What does the client get if the panic is recovered but there is neither `http.Error` nor a connection abort? Why is that worse than no middleware?
    - [owner] 200.
    - [agent] Correct: nothing was written, so `net/http` sends the default `200 OK` with an empty body. That is worse because, without the middleware, the dropped connection at least tells the client it was an error; here the client believes the request succeeded.
+
+## 2026-12-14 — 0c-6: Dockerfile + docker compose with PostgreSQL
+
+1. Why is our image ~9 MB while the `golang` image we build in is ~800 MB? Where does the compiler go?
+   - [owner] The compiler turns everything into bytecode, after that it isn't needed.
+   - [agent] Idea right, one word wrong: Go compiles to machine code for the processor, not bytecode. Bytecode (Python `.pyc`) still needs an interpreter at run time; a Go binary runs by itself. The compiler goes nowhere: it stays in the first build stage, which is thrown away. The second stage copies only the binary (`COPY --from=build`).
+2. What does `docker compose exec api sh` print, and why?
+   - [owner] Nothing, because the image we chose doesn't let you get inside the container.
+   - [agent] Reason right, result not quite: it prints an error, `exec: "sh": executable file not found in $PATH`. Docker does allow exec; there is just no `sh` program in distroless to run. "Getting inside" a container means running a shell in it, and there is none.
+3. The `padel` password is in the public repo. Why is that acceptable here, and when isn't it?
+   - [owner] Because it's a test project, like the database, so it's fine here.
+   - [agent] Right, plus the technical reason: the port is published on `127.0.0.1`, so only your own machine can connect, and the DB holds no real data. Not acceptable anywhere others can reach the database or the data is real (a shared server, the cloud). There the password never goes into git; the stages for Kubernetes and AWS use their secret stores for it.
