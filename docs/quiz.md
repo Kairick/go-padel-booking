@@ -120,3 +120,15 @@ Guess before run:
    - [agent] Correct: `net/http` serves each request in its own goroutine, both answer after ~5 s.
 
 PR comments [owner] (answered in the PR): import path of our own `internal` package (`cmd/api/main.go:9`); slice of anonymous struct literal in the test table (`router_test.go:11–18`). [agent] First reply misread line 18, corrected.
+
+## 2026-12-14 — 0c-3: CI in GitHub Actions
+
+1. In job `test` the `go build` step fails. What happens to the `go test` step and to job `lint`?
+   - [owner] The job fails and nothing further runs.
+   - [agent] Half right. Inside `test` — yes, later steps are skipped. But `lint` is a separate job on its own VM: it runs to the end anyway (seen in the planted-bug run: `lint` red, `test` green — independent).
+2. Why pin the linter version and take Go from `go.mod` instead of "latest"?
+   - [owner] Latest may bring new rules we didn't expect, and CI breaks.
+   - [agent] Correct. Plus the general point: CI must check with the same tools as locally, otherwise "green on my machine, red in CI" (or the reverse). Same for Go: a new version may add `vet` checks or change behaviour. Upgrades become a deliberate commit, not a surprise.
+3. Which line makes `deploy` wait, and what if `test` is green and `lint` red?
+   - [owner] `needs`; it won't start if both fail.
+   - [agent] `needs: [test, lint]` — right. Correction: it needs *all* listed jobs green, so one red (`lint`) is enough — `deploy` is skipped.
