@@ -94,3 +94,15 @@ Guess before run:
 3. Why is a full-admin role via `aws login` safer than an admin IAM user with access keys?
    - [owner] Could not name a reason; IAM user is configurable, here we got some full role.
    - [agent] Question was unfair — keys vs roles had not been explained. Reasons: temporary keys expire (access keys live until revoked); getting them requires password + MFA every login (access keys bypass MFA); nothing long-lived to rotate or leak. Owner's point is valid as a trade-off: an IAM user can be given narrower rights; here the role is full admin by design of the new experience.
+
+## 2026-12-14 — Repository setup
+
+1. New pet project in another folder, `git commit` without setup — which email?
+   - [owner] The global one — Polydom's. Would rather make the personal one global (not writing to Polydom now).
+   - [agent] Correct: per-repo `user.email` lives in that repo's `.git/config`; elsewhere the global one applies.
+2. Why `*.tfstate` is ignored but `.terraform.lock.hcl` is committed?
+   - [owner] Thought the lock file should be ignored too, like a venv; or it just gets regenerated on clone.
+   - [agent] Wrong — mixed up two files. `.terraform/` = downloaded provider binaries ≈ `.venv` → ignored. `.terraform.lock.hcl` = exact provider versions + checksums ≈ `uv.lock` / `poetry.lock` → committed, so the owner, the agent and CI get the same provider. Without it `init` picks the newest version allowed by constraints — silent drift. `tfstate` = state with secrets → ignored. (Owner had this right in the 0a quiz.)
+3. Why did the first commit go straight to `main`?
+   - [owner] To initialize; another branch can't be created there — a GitHub rule.
+   - [agent] Partly. Not a GitHub rule: a branch is a pointer to a commit, and a PR merges one branch into another existing one. With zero commits there is no `main` to target, so a PR has nothing to merge into.

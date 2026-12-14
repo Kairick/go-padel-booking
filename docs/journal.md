@@ -78,3 +78,4 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [owner] Commit email: GitHub noreply of the personal account Kairick, set per-repo only; global config (work) untouched.
 - [agent → owner] License MIT ("doesn't matter much"). Repo under GitHub account Kairick.
 - [owner] Accepted one exception to the pipeline: the initial commit goes straight to `main` (no branches/PRs exist yet). Everything after — issue → branch → PR.
+- [owner] Global git email → Kairick noreply; Polydom folders (`~/Documents/polydom/`, `~/docs/polydom/`) get the work email via `includeIf` (`~/.gitconfig-polydom`). [agent] Checked on una-api, una-harness, this repo and a fresh repo elsewhere.
