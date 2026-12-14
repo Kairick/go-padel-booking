@@ -67,7 +67,15 @@ Done by hand first; automate a step only when the manual version starts to hurt.
 
 ## Commands
 
-TBD in stage 0c (Makefile: build, test, lint, run, compose up/down).
+Local (Makefile):
+- `make build` — binary to `bin/api`
+- `make vet` — `go vet ./...`
+- `make test` — `go test -race ./...`
+- `make lint` — `golangci-lint run`
+- `make run` — server on `:8080`, check with `curl -i localhost:8080/health`
+
+CI (`.github/workflows/ci.yml`) writes the same commands directly, by owner's choice (journal 0c-3):
+keep the two in sync when changing either. compose up/down — stage 0c-5.
 
 ## Stack
 
