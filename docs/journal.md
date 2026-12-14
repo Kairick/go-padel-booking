@@ -115,3 +115,12 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Codex review of PR #6: (1) `slog.Level.UnmarshalText` accepts offsets like `INFO+100` (verified: started and logged nothing) → explicit 4-value switch + test case; (2) server errors (port in use) bypassed slog and ignored `LOG_FORMAT` → `main` loads config (plain stderr, no logger yet), then `run(cfg)` errors go through `slog.Error`. Both fixed.
 - [agent] Own finding while testing: "listening" was logged before the port was bound, so a busy port gave "listening" then an error. Now `net.Listen` first, then log, then `srv.Serve(ln)`; log shows the real bound address `[::]:8080`.
 - [agent] Re-verified under fish: `LOG_LEVEL=INFO+100` → error, exit 1; busy port with `LOG_FORMAT=json` → one JSON ERROR line, exit 1, no false "listening".
+
+## 2026-12-14 — Stage 0c-5: request-logging middleware (issue #7)
+
+- [agent] Status wrapper options: own struct with embedding / `felixge/httpsnoop` / chi-gorilla logger. Recommended own struct.
+- [owner] Chose own struct. Why: "want to see how it all works."
+- [agent] Logger options: global `slog.Default()` / passed as a parameter. Recommended parameter.
+- [owner] Chose parameter. Why: "simpler to test this way."
+- [owner] Will write `statusRecorder` by hand (hands-on). [agent] wrote the rest: `logRequests`, `NewRouter(logger)` (health handler as a closure over logger), `run(cfg, logger)`, tests, stub for `statusRecorder`.
+- [agent] Tests validated against a private reference implementation: pass on it; each of 4 broken variants (no default 200, no `Unwrap`, status always overwritten, `Write` not marking the header) fails a test. Real run on the reference: three log lines with 200 / 405 / 404.

@@ -21,19 +21,20 @@ func main() {
 		fmt.Fprintln(os.Stderr, "error: load config:", err)
 		os.Exit(1)
 	}
-	slog.SetDefault(newLogger(cfg))
+	logger := newLogger(cfg)
+	slog.SetDefault(logger) // for code that logs via the slog package functions
 
 	// From here on errors go through slog, so they follow LOG_FORMAT.
-	if err := run(cfg); err != nil {
-		slog.Error("server stopped", "err", err)
+	if err := run(cfg, logger); err != nil {
+		logger.Error("server stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(cfg config.Config) error {
+func run(cfg config.Config, logger *slog.Logger) error {
 	srv := &http.Server{
 		Addr:    ":" + strconv.Itoa(cfg.Port),
-		Handler: httpapi.NewRouter(),
+		Handler: httpapi.NewRouter(logger),
 		// Without it a client can hold a connection open by sending headers slowly (Slowloris).
 		ReadHeaderTimeout: 5 * time.Second,
 		// Closes idle keep-alive connections; with it and ReadTimeout both zero they live forever.
@@ -44,7 +45,7 @@ func run(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	slog.Info("listening", "addr", ln.Addr().String())
+	logger.Info("listening", "addr", ln.Addr().String())
 	return srv.Serve(ln)
 }
 
