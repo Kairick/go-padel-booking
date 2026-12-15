@@ -150,3 +150,55 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Multi-stage `Dockerfile`: `golang:1.27.5-alpine`, static build (`CGO_ENABLED=0`, `-trimpath`, `-s -w`) → `distroless/static-debian13:nonroot`. `compose.yaml`: `api` + `db` (`postgres:19-alpine`, `pg_isready` healthcheck, named volume, ports bound to 127.0.0.1); `api` waits for `db` healthy. `make up` / `make down`; CI job `docker`: `docker compose config --quiet` + `docker build`. No Go code changes.
 - [agent] Verified: `make up` → db healthy, `curl /health` 200, JSON request log line in `docker compose logs api`, `psql` → PostgreSQL 19.0; image 8.6 MB, `exec sh` fails (no shell), user 65532 (nonroot); `make down` removes containers and network, keeps the volume.
 - [agent] Codex review of PR #12: (1) `pg_isready` over the socket can pass during first init (temporary socket-only server) → fixed: `-h 127.0.0.1`; re-verified on a fresh volume. (2) Docker Engine < 28.0 lets LAN peers reach ports published on 127.0.0.1 → not applicable (Engine 29.8), noted only.
+
+## 2026-12-15 — Go basics, lesson 1: variables and types (issue #13)
+
+- [agent] Explanation: fixed types, `var` vs `:=`, `:=` creates and `=` changes, zero values, no implicit conversion (`int / int` drops the fraction). Exercise `learn/01_variables/`: `Price`, `PriceForMember`, `AveragePerHour` (stubs + test). Test checked against a private reference solution.
+- [owner] Wrote all three functions by hand; used `=` (not `:=`) inside the `if`, so the discount reaches the outer `price`. Test, `go vet`, `golangci-lint` green.
+- [owner] Own question before coding: converting an `int` variable to `float64` needs a new variable? [agent] Yes or inline; `float64(x)` makes a new value and leaves `x` an `int`.
+- [agent] Tied to `internal/config/config.go`: `cfg := Config{...}` (22), `cfg.Port = port` (36), `Atoi` as a string → int conversion that can fail (29), `Config{}` as zero values (31).
+
+## 2026-12-15 — Go basics, lesson 2: functions and errors (issue #13)
+
+- [agent] Explanation: function syntax, multiple return values (`_` to drop one), errors as values (`error`, `nil`, `errors.New`, `if err != nil`) vs Python `raise`/`try`, `import` (unused import is a compile error). Exercise `learn/02_functions/`: `SplitBill`, `ParseHours`, `PriceFromText`. Test checked against a private reference solution.
+- [owner] Wrote all three by hand. First run: 3 failures from two bugs, `ParseHours` returned `0, nil` instead of `hours, nil`; `PriceFromText` replaced the error with `errors.New("wrong hours")` instead of passing it up. Owner asked how to read test output; [agent] explained `--- FAIL`, `file:line`, got vs `want`, fix the lowest function first. Owner fixed both; test, `go vet`, `golangci-lint` green.
+- [agent] Tied to our code: `cmd/api/main.go` (18–23 check at the top, 34 `run() error`, 44–47 pass the error up), `config.Load() (Config, error)`, `fmt.Errorf("PORT: %w", err)` as the way to add context without losing the original error.
+
+## 2026-12-15 — Go basics, lesson 3: structs and methods (issue #13)
+
+- [agent] Explanation: `type X struct` ↔ `@dataclass`, struct literal with field names (missing fields get zero values, `Court{}` all zero), exported = capital letter, methods with a receiver ↔ `self`, constructor `NewXxx` returning `(X, error)`, value receiver gets a copy (pointer receiver is lesson 4). Exercise `learn/03_structs/`: `Court`, `NewCourt`, `Price`, `Label`; stub without fields, so the test starts as a compile error. Test checked against a private reference solution.
+- [owner] Wrote the fields, `NewCourt` and both methods by hand; test green on the first run, `go vet`, `golangci-lint` green.
+- [agent] Tied to our code: `Config` struct, literal, `cfg.Port = port`, `Config{}` on error, `Load` as a constructor; `statusRecorder` (lowercase = package-private), `newStatusRecorder`, methods on `*statusRecorder` (why `*`: lesson 4), embedded field (lesson 5).
+- [agent] Quiz question 2 was unclear (hypothetical `Rename` not marked as such); lesson: mark invented code in questions as "suppose someone added".
+
+## 2026-12-15 — Go basics, lesson 4: pointers (issue #13)
+
+- [agent] Explanation: assignment and calls copy values (vs Python names on shared objects), `&` address, `*T` pointer type, `*p` value at the address, auto-dereference for struct fields and `&` for pointer-receiver calls, pointer receivers for methods that change the struct, `nil` and the nil-dereference panic. Exercise `learn/04_pointers/`: planted value-receiver bug in `Rename`, `ApplyDiscount(*int)`, `NewCourt` returning `*Court`. Test checked against a private reference solution.
+- [agent] Correction to lesson 3: the copy bug is silent for the compiler and `go vet`, but `golangci-lint` (staticcheck SA4005) catches it.
+- [owner] Questions before coding: does `b = a` copy; when `*` vs `&`; `p = *p + 10` (compile error, needs `*p` on the left too; checked); can a function that got a value reach the caller's address (no: `&n` is the copy's address, shown by printing addresses).
+- [owner] Fixed `Rename` with one `*`, wrote `ApplyDiscount` and `NewCourt`; test, `go vet`, `golangci-lint` green on the first run.
+- [agent] Tied to our code: `newStatusRecorder` returns `&statusRecorder{...}`, pointer receivers, middleware and handler share one recorder through the same address (a value would log 200 always); `&http.Server{...}`, `*slog.Logger` in `main.go`.
+- [owner] Follow-up: nil pointer is not "returning nil", it is nil; `var c Court` vs `&Court{}` vs `var c *Court`.
+
+## 2026-12-15 — Go basics, lesson 5: interfaces and embedding (issue #13)
+
+- [agent] Explanation: interface ↔ `Protocol`, satisfied implicitly by having the methods (checked at compile time), a function taking an interface calls only its methods, embedding (field with only a type, fields and methods lifted), overriding a lifted method and calling the inner one explicitly (↔ `super()`). Exercise `learn/05_interfaces/`: `Coach.Price`, `Total(a, b Priced)`, `MemberCourt` embedding `Court` with its own `Price`. Test checked against a private reference; without the override it fails with 80/140.
+- [owner] Wrote all three steps by hand; test, `go vet`, `golangci-lint` green on the first run.
+- [agent] Tied to our code: `statusRecorder` = the same shape as `MemberCourt` (embedded `http.ResponseWriter` interface, own `Write`/`WriteHeader`, `Header` lifted, `r.ResponseWriter.WriteHeader` as `super()`); `next.ServeHTTP(rec, r)` works because `*statusRecorder` satisfies `http.ResponseWriter` — why the handler cannot tell; `http.Handler` lets middleware nest.
+
+## 2026-12-15 — Go basics, lesson 6: functions as values, closures, defer (issue #13)
+
+- [agent] Explanation: function types (`func(int) int` ↔ `Callable`), function literals (↔ multi-line `lambda`), closures that keep and change outer variables (no `nonlocal` needed), decorators (take `next`, return a wrapper), `defer` ↔ `finally`, `defer func() {...}()`. Exercise `learn/06_closures/`: `Discounter`, `Counter`, `WithFee`, `defer` in `Process`. Test checked against a private reference (`-race`).
+- [owner] Wrote `Discounter`, `Counter`, `WithFee` and the `defer` line by hand. Did not understand what `Process` models and replaced `"work "` with `"end"` (log `"start endend"`); [agent] walked both paths line by line; owner restored `"work "`; test, `go vet`, `golangci-lint` green.
+- [agent] Tied to our code: `health(logger)` closure, handler passed as a value to `mux.HandleFunc`, `logRequests` = `WithFee` shape, nested middleware = nested `WithFee`, `http.HandlerFunc(...)` as a type conversion to an `http.Handler`, `start` captured for `defer`, `defer` request log, `recover()` in `defer` ↔ `except`.
+
+## 2026-12-15 — Go basics, finale: walkthrough of `/health` (issue #13)
+
+- [agent] Built and ran the server on :18080, `curl` → 200 `{"status":"ok"}`, POST → 405, `/nope` → 404; three request log lines. Walked one `GET /health` through `main.go` → `router.go` → `middleware.go` → `status_recorder.go` in 23 steps, each tied to a lesson.
+- [owner] Explained in own words: why the middleware sees the status (mechanism completed by [agent]: `rec` passed instead of `w`, interface hides it, same pointer), why the `defer` log line has the final values, why a 405 from `mux` is logged (`logRequests` wraps `mux`).
+- Course result: lessons 1–6 and the finale done in one day; every line of `internal/httpapi` now maps to a lesson. Not covered yet: slices, maps, `for`/`range`, goroutines — to brief when stage 1 needs them.
+
+## 2026-12-15 — Go basics: Codex review of PR #14
+
+- [agent] Codex review, 4 findings, all real and fixed: (1) lesson 2 tests accepted any error for `"abc"`, so replacing the `Atoi` error passed → `ParseHours("abc")` and `PriceFromText("abc")` must return a `*strconv.NumError` (`errors.As`); (2) lesson 6 `TestCounter` passed with one shared, reset count → first counter must return 4 after a second one is made; (3) README did not say the files now hold finished solutions with the original TODO prompts → note added; (4) README called Python "pass by reference" → reworded (names share one object; Go copies values, a pointer makes sharing explicit).
+- [agent] Verified: owner's solutions still pass; each broken variant (generic error for `"abc"`, shared counter) now fails its test; `go vet`, `golangci-lint` green. Tests were strengthened, not weakened.

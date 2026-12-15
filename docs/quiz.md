@@ -180,3 +180,74 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 3. The `padel` password is in the public repo. Why is that acceptable here, and when isn't it?
    - [owner] Because it's a test project, like the database, so it's fine here.
    - [agent] Right, plus the technical reason: the port is published on `127.0.0.1`, so only your own machine can connect, and the DB holds no real data. Not acceptable anywhere others can reach the database or the data is real (a shared server, the cloud). There the password never goes into git; the stages for Kubernetes and AWS use their secret stores for it.
+
+## 2026-12-15 — Go basics, lesson 1: variables, types, `:=` vs `=`, zero values
+
+1. What values do `var count int`, `var title string`, `var ok bool` have, and why?
+   - [owner] `count` is 0, `title` is an empty string, `ok` is false.
+   - [agent] Correct. Unassigned variables get the zero value of their type; Go has no `None` for `int` or `string`.
+2. `x := 7; y := 2; z := x / y`: what is `z` and its type? How to get `3.5`?
+   - [owner] 3; convert them to `float64`.
+   - [agent] Correct; the type of `z` is `int` (both operands are `int`, so the fractional part is dropped). Fix: `float64(x) / float64(y)`. Trap: `float64(x / y)` gives `3`, because the division happens first, in `int`.
+3. [owner asks] How does `port, err := strconv.Atoi(v)` get two variables from one call?
+   - [agent] `Atoi` returns two values (lesson 2). `err` is `nil` on success; on `"abc"` the number is `0` and `err` is `strconv.Atoi: parsing "abc": invalid syntax` (checked with `env PORT=abc go run ./cmd/api`).
+4. [owner asks] `float64` vs `float32`; what if the lesson function returns `float32`?
+   - [agent] 8 vs 4 bytes, ~15–16 vs ~7 significant digits; Python `float` is `float64`, the default in Go. With `float32` the lesson file compiles, but the test does not: `math.Abs` takes `float64` and Go will not convert `float32` to it on its own.
+
+## 2026-12-15 — Go basics, lesson 2: functions, multiple return values, errors as values
+
+1. `hours, _ := ParseHours(s); return hours * 40, nil`: what does `PriceFromText("abc")` return, and why is it dangerous for a booking service?
+   - [owner] The error is silently skipped; with a booking it looks like everything went fine.
+   - [agent] Correct; the exact result is `0, nil`: on error `ParseHours` returns `0`, so the price is `0` with no error, a free booking that looks valid. `_` throws the error away, and Go does not raise it on its own.
+2. What happens with `x := SplitBill(100, 3)`?
+   - [owner] An error; you have to take both values explicitly.
+   - [agent] Correct, and it is a compile error: `assignment mismatch: 1 variable but SplitBill returns 2 values`. Wording: these are not parameters but variables that receive the results: `each, rest := ...` or `each, _ := ...`.
+
+## 2026-12-15 — Go basics, lesson 3: structs and methods
+
+1. `c := Court{Name: "Court 3"}`: what are `c.PricePerHour`, `c.Indoor`, `c.Price(2)`?
+   - [owner] 0 and false; `c.Price(2)` should be an error, parameters can't be called like that?
+   - [agent] First two correct. `c.Price(2)` is `0`, no error: `Price` is a method (`func (c Court) Price`), not a field; `PricePerHour` is the field. No parentheses → field (`self.price_per_hour`), parentheses → method call (`self.price(2)`). It runs `0 * 2`. Checked with `go run`: `0 false 0`.
+   - [owner] Mistook `Price` for a field; now clear: hours × rate, and the rate is `0` because it was not set.
+2. `func (c Court) Rename(name string) { c.Name = name }`, then `c := Court{Name: "Court 1"}; c.Rename("Center")`: what is `c.Name`?
+   - [owner] Where does `Rename` come from? Its scope is inside the method, so not sure what happens.
+   - [agent] The question was unclear: `Rename` was a hypothetical method added in the question itself. The scope intuition is the right track: with a value receiver the method gets a copy of `c`, changes the copy, and the copy is dropped on return. `c.Name` stays `"Court 1"` (checked: inside the method `Center`, after it `Court 1`). No compile error, and `go vet` says nothing either. Fix: pointer receiver `(c *Court)`, lesson 4.
+
+## 2026-12-15 — Go basics, lesson 4: pointers `*` and `&`
+
+1. `a := NewCourt(...); b := a; b.Rename("Center")` and `x := Court{...}; y := x; y.Rename("Center")`: what are `a.Name` and `x.Name`?
+   - [owner] `a` changes, `x` does not: `y := x` copies, while `b := a` copies the same address.
+   - [agent] Correct: `a.Name == "Center"`, `x.Name == "Court 1"`. `y.Rename` gets `&y`, the address of the copy.
+2. `var c *Court; c.Rename("Center")`: what happens?
+   - [owner] The name changes.
+   - [agent] Wrong. `var c *Court` holds the zero value of a pointer, `nil`: no `Court` exists. `Rename` runs `c.Name = name`, which goes to address nil → panic `invalid memory address or nil pointer dereference` (checked with `go run`; the stack trace names `main.(*Court).Rename` and the line). It compiles fine. Python analog: `AttributeError: 'NoneType' object has no attribute 'name'`. Guard: `if c == nil`, or create it: `c := &Court{}` / `NewCourt(...)`.
+
+## 2026-12-15 — Go basics, lesson 5: interfaces and embedding
+
+1. Without its own `Price` (fields kept), does `Total(m, coach, 2)` compile, and what does it return (court 40/h, discount 10, coach 30/h)?
+   - [owner] It compiles, but `MemberCourt` can't be used as `Priced`; it is just another object.
+   - [agent] Half right. It compiles, and `MemberCourt` IS `Priced`: the embedded `Court` lifts `Price` up, so the method set is complete. `Total` returns `80 + 60 = 140`: the discount is silently lost (checked on the reference with the method removed: `140, want 130`). That is why the test checks the price, not just compilation.
+2. Can `Total` use `a.Name`?
+   - [owner] Probably not, unless it is added to the interface, and then everyone must have it.
+   - [agent] Correct: only methods of `Priced` are visible through `a`. Detail: an interface lists only methods, not fields, so it would be a method (Go style `Name() string`) — and a type cannot have a field and a method with the same name (the `Status` clash from 0c-5), so the field would need renaming.
+
+## 2026-12-15 — Go basics, lesson 6: functions as values, closures, `defer`
+
+1. `a := Counter(); b := Counter(); a(); a(); fmt.Println(a(), b())`: what is printed?
+   - [owner] It prints 1 2, then 3 1.
+   - [agent] Counting right, printing not: only `3 1` is printed (checked with `go run`). The bare `a()` calls return 1 and 2, but nothing prints them; the results are dropped. Only `fmt.Println` prints. `b` has its own `count`, so it starts at 1.
+2. `defer` moved below `if fail { return ... }`: what is in `log` with `fail == true`?
+   - [owner] "start end": defer runs after return.
+   - [agent] Wrong: `"start "` (checked). `defer` registers the call when its line runs; the early return happens before that line, so nothing was registered and nothing runs at the end. "Runs after return" is true only for a defer already reached. Rule: put `defer` right after the thing it cleans up, before any return. Same bug as 0c-5b quiz question 1 (`defer` after `next.ServeHTTP`).
+
+## 2026-12-15 — Go basics, finale: one `GET /health` request through the code
+
+1. The handler never names `rec`; how does `logRequests` know the status was 200?
+   - [owner] We keep the status separately in the middleware, so we can get it.
+   - [agent] Direction right, mechanism missing: `logRequests` passes `rec` instead of `w` (`next.ServeHTTP(rec, r)`); the handler sees only the `http.ResponseWriter` interface, so `w.WriteHeader(200)` runs our `statusRecorder.WriteHeader`, which stores 200; `rec` is a pointer, so the middleware reads the same recorder in `defer`.
+2. The log `defer` is above `next.ServeHTTP`; why does the line have the final status and the whole duration?
+   - [owner] `defer` runs after the function finishes.
+   - [agent] Correct: the line only registers it; the body runs on exit, after the handler, so `rec.Status()` and `time.Since(start)` are read at the end. It is above the call so that it is registered even if the handler panics.
+3. `POST /health`: the handler never ran, `mux` answered 405. Why is it logged with `status=405`?
+   - [owner] Because `logRequests` is outside and wraps `mux`.
+   - [agent] Correct. And `mux` writes the 405 through the `w` it was given, which is our recorder, so the status is recorded the same way.
