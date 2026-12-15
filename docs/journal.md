@@ -170,3 +170,12 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [owner] Wrote the fields, `NewCourt` and both methods by hand; test green on the first run, `go vet`, `golangci-lint` green.
 - [agent] Tied to our code: `Config` struct, literal, `cfg.Port = port`, `Config{}` on error, `Load` as a constructor; `statusRecorder` (lowercase = package-private), `newStatusRecorder`, methods on `*statusRecorder` (why `*`: lesson 4), embedded field (lesson 5).
 - [agent] Quiz question 2 was unclear (hypothetical `Rename` not marked as such); lesson: mark invented code in questions as "suppose someone added".
+
+## 2026-12-15 — Go basics, lesson 4: pointers (issue #13)
+
+- [agent] Explanation: assignment and calls copy values (vs Python names on shared objects), `&` address, `*T` pointer type, `*p` value at the address, auto-dereference for struct fields and `&` for pointer-receiver calls, pointer receivers for methods that change the struct, `nil` and the nil-dereference panic. Exercise `learn/04_pointers/`: planted value-receiver bug in `Rename`, `ApplyDiscount(*int)`, `NewCourt` returning `*Court`. Test checked against a private reference solution.
+- [agent] Correction to lesson 3: the copy bug is silent for the compiler and `go vet`, but `golangci-lint` (staticcheck SA4005) catches it.
+- [owner] Questions before coding: does `b = a` copy; when `*` vs `&`; `p = *p + 10` (compile error, needs `*p` on the left too; checked); can a function that got a value reach the caller's address (no: `&n` is the copy's address, shown by printing addresses).
+- [owner] Fixed `Rename` with one `*`, wrote `ApplyDiscount` and `NewCourt`; test, `go vet`, `golangci-lint` green on the first run.
+- [agent] Tied to our code: `newStatusRecorder` returns `&statusRecorder{...}`, pointer receivers, middleware and handler share one recorder through the same address (a value would log 200 always); `&http.Server{...}`, `*slog.Logger` in `main.go`.
+- [owner] Follow-up: nil pointer is not "returning nil", it is nil; `var c Court` vs `&Court{}` vs `var c *Court`.

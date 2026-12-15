@@ -212,3 +212,12 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 2. `func (c Court) Rename(name string) { c.Name = name }`, then `c := Court{Name: "Court 1"}; c.Rename("Center")`: what is `c.Name`?
    - [owner] Where does `Rename` come from? Its scope is inside the method, so not sure what happens.
    - [agent] The question was unclear: `Rename` was a hypothetical method added in the question itself. The scope intuition is the right track: with a value receiver the method gets a copy of `c`, changes the copy, and the copy is dropped on return. `c.Name` stays `"Court 1"` (checked: inside the method `Center`, after it `Court 1`). No compile error, and `go vet` says nothing either. Fix: pointer receiver `(c *Court)`, lesson 4.
+
+## 2026-12-15 — Go basics, lesson 4: pointers `*` and `&`
+
+1. `a := NewCourt(...); b := a; b.Rename("Center")` and `x := Court{...}; y := x; y.Rename("Center")`: what are `a.Name` and `x.Name`?
+   - [owner] `a` changes, `x` does not: `y := x` copies, while `b := a` copies the same address.
+   - [agent] Correct: `a.Name == "Center"`, `x.Name == "Court 1"`. `y.Rename` gets `&y`, the address of the copy.
+2. `var c *Court; c.Rename("Center")`: what happens?
+   - [owner] The name changes.
+   - [agent] Wrong. `var c *Court` holds the zero value of a pointer, `nil`: no `Court` exists. `Rename` runs `c.Name = name`, which goes to address nil → panic `invalid memory address or nil pointer dereference` (checked with `go run`; the stack trace names `main.(*Court).Rename` and the line). It compiles fine. Python analog: `AttributeError: 'NoneType' object has no attribute 'name'`. Guard: `if c == nil`, or create it: `c := &Court{}` / `NewCourt(...)`.
