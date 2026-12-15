@@ -197,3 +197,8 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Built and ran the server on :18080, `curl` → 200 `{"status":"ok"}`, POST → 405, `/nope` → 404; three request log lines. Walked one `GET /health` through `main.go` → `router.go` → `middleware.go` → `status_recorder.go` in 23 steps, each tied to a lesson.
 - [owner] Explained in own words: why the middleware sees the status (mechanism completed by [agent]: `rec` passed instead of `w`, interface hides it, same pointer), why the `defer` log line has the final values, why a 405 from `mux` is logged (`logRequests` wraps `mux`).
 - Course result: lessons 1–6 and the finale done in one day; every line of `internal/httpapi` now maps to a lesson. Not covered yet: slices, maps, `for`/`range`, goroutines — to brief when stage 1 needs them.
+
+## 2026-12-15 — Go basics: Codex review of PR #14
+
+- [agent] Codex review, 4 findings, all real and fixed: (1) lesson 2 tests accepted any error for `"abc"`, so replacing the `Atoi` error passed → `ParseHours("abc")` and `PriceFromText("abc")` must return a `*strconv.NumError` (`errors.As`); (2) lesson 6 `TestCounter` passed with one shared, reset count → first counter must return 4 after a second one is made; (3) README did not say the files now hold finished solutions with the original TODO prompts → note added; (4) README called Python "pass by reference" → reworded (names share one object; Go copies values, a pointer makes sharing explicit).
+- [agent] Verified: owner's solutions still pass; each broken variant (generic error for `"abc"`, shared counter) now fails its test; `go vet`, `golangci-lint` green. Tests were strengthened, not weakened.

@@ -33,6 +33,9 @@ func TestCounter(t *testing.T) {
 	if got := other(); got != 1 {
 		t.Errorf("a new Counter() starts at %d, want 1 (each counter has its own count)", got)
 	}
+	if got := next(); got != 4 {
+		t.Errorf("first counter after a new Counter() was made = %d, want 4 (each counter has its own count)", got)
+	}
 }
 
 func TestWithFee(t *testing.T) {

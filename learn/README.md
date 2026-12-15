@@ -10,6 +10,8 @@ Before stage 1. Owner's decision (2026-12-14): after the middleware tasks the co
 4. [agent] Shows where this topic already appears in our code.
 5. Two quiz questions, kept in `docs/quiz.md`.
 
+The files in `learn/NN_topic/` hold the owner's finished solutions. The `TODO(owner)` comments are the original exercise prompts, kept as they were (e.g. lesson 4 still describes the `Rename` bug that was fixed). To redo a lesson, replace the function bodies with stubs and run its test.
+
 ## Lessons
 
 | # | Topic | Python analogy | Where in our code |
@@ -17,7 +19,7 @@ Before stage 1. Owner's decision (2026-12-14): after the middleware tasks the co
 | 1 | Variables, types, `:=` vs `=`, zero values | variables without annotations, but the type is fixed | `internal/config/config.go`: `cfg := Config{...}` |
 | 2 | Functions, multiple return values, errors as values | `return x, err` instead of `raise` | `config.Load() (Config, error)` |
 | 3 | Structs and methods | `@dataclass` and class methods | `Config`, `statusRecorder.Status()` |
-| 4 | Pointers `*` and `&` | Python passes everything by reference; Go makes you say it | `newStatusRecorder` returns `*statusRecorder` |
+| 4 | Pointers `*` and `&` | Python names share one object; Go copies values, a pointer makes sharing explicit | `newStatusRecorder` returns `*statusRecorder` |
 | 5 | Interfaces and embedding | `Protocol` | `http.Handler`, `http.ResponseWriter` in `internal/httpapi/` |
 | 6 | Functions as values, closures, `defer` | decorators and `try/finally` | `health(logger)`, `logRequests`, `recoverPanics` |
 

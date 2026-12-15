@@ -1,6 +1,10 @@
 package functions
 
-import "testing"
+import (
+	"errors"
+	"strconv"
+	"testing"
+)
 
 func TestSplitBill(t *testing.T) {
 	each, rest := SplitBill(100, 3)
@@ -27,6 +31,10 @@ func TestParseHoursNotNumber(t *testing.T) {
 	hours, err := ParseHours("abc")
 	if err == nil {
 		t.Fatalf("ParseHours(\"abc\") returned nil error, want the error from strconv.Atoi")
+	}
+	var numErr *strconv.NumError
+	if !errors.As(err, &numErr) {
+		t.Errorf("ParseHours(\"abc\") error = %q, want the original error from strconv.Atoi", err)
 	}
 	if hours != 0 {
 		t.Errorf("ParseHours(\"abc\") = %d, want 0 together with the error", hours)
@@ -60,5 +68,13 @@ func TestPriceFromText(t *testing.T) {
 	}
 	if price != 0 {
 		t.Errorf("PriceFromText(\"5\") = %d, want 0 together with the error", price)
+	}
+	price, err = PriceFromText("abc")
+	var numErr *strconv.NumError
+	if !errors.As(err, &numErr) {
+		t.Errorf("PriceFromText(\"abc\") error = %v, want the original error from strconv.Atoi", err)
+	}
+	if price != 0 {
+		t.Errorf("PriceFromText(\"abc\") = %d, want 0 together with the error", price)
 	}
 }
