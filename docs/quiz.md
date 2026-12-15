@@ -230,3 +230,12 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 2. Can `Total` use `a.Name`?
    - [owner] Probably not, unless it is added to the interface, and then everyone must have it.
    - [agent] Correct: only methods of `Priced` are visible through `a`. Detail: an interface lists only methods, not fields, so it would be a method (Go style `Name() string`) — and a type cannot have a field and a method with the same name (the `Status` clash from 0c-5), so the field would need renaming.
+
+## 2026-12-15 — Go basics, lesson 6: functions as values, closures, `defer`
+
+1. `a := Counter(); b := Counter(); a(); a(); fmt.Println(a(), b())`: what is printed?
+   - [owner] It prints 1 2, then 3 1.
+   - [agent] Counting right, printing not: only `3 1` is printed (checked with `go run`). The bare `a()` calls return 1 and 2, but nothing prints them; the results are dropped. Only `fmt.Println` prints. `b` has its own `count`, so it starts at 1.
+2. `defer` moved below `if fail { return ... }`: what is in `log` with `fail == true`?
+   - [owner] "start end": defer runs after return.
+   - [agent] Wrong: `"start "` (checked). `defer` registers the call when its line runs; the early return happens before that line, so nothing was registered and nothing runs at the end. "Runs after return" is true only for a defer already reached. Rule: put `defer` right after the thing it cleans up, before any return. Same bug as 0c-5b quiz question 1 (`defer` after `next.ServeHTTP`).
