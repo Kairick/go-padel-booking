@@ -180,3 +180,16 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 3. The `padel` password is in the public repo. Why is that acceptable here, and when isn't it?
    - [owner] Because it's a test project, like the database, so it's fine here.
    - [agent] Right, plus the technical reason: the port is published on `127.0.0.1`, so only your own machine can connect, and the DB holds no real data. Not acceptable anywhere others can reach the database or the data is real (a shared server, the cloud). There the password never goes into git; the stages for Kubernetes and AWS use their secret stores for it.
+
+## 2026-12-15 — Go basics, lesson 1: variables, types, `:=` vs `=`, zero values
+
+1. What values do `var count int`, `var title string`, `var ok bool` have, and why?
+   - [owner] `count` is 0, `title` is an empty string, `ok` is false.
+   - [agent] Correct. Unassigned variables get the zero value of their type; Go has no `None` for `int` or `string`.
+2. `x := 7; y := 2; z := x / y`: what is `z` and its type? How to get `3.5`?
+   - [owner] 3; convert them to `float64`.
+   - [agent] Correct; the type of `z` is `int` (both operands are `int`, so the fractional part is dropped). Fix: `float64(x) / float64(y)`. Trap: `float64(x / y)` gives `3`, because the division happens first, in `int`.
+3. [owner asks] How does `port, err := strconv.Atoi(v)` get two variables from one call?
+   - [agent] `Atoi` returns two values (lesson 2). `err` is `nil` on success; on `"abc"` the number is `0` and `err` is `strconv.Atoi: parsing "abc": invalid syntax` (checked with `env PORT=abc go run ./cmd/api`).
+4. [owner asks] `float64` vs `float32`; what if the lesson function returns `float32`?
+   - [agent] 8 vs 4 bytes, ~15–16 vs ~7 significant digits; Python `float` is `float64`, the default in Go. With `float32` the lesson file compiles, but the test does not: `math.Abs` takes `float64` and Go will not convert `float32` to it on its own.

@@ -150,3 +150,10 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Multi-stage `Dockerfile`: `golang:1.27.5-alpine`, static build (`CGO_ENABLED=0`, `-trimpath`, `-s -w`) → `distroless/static-debian13:nonroot`. `compose.yaml`: `api` + `db` (`postgres:19-alpine`, `pg_isready` healthcheck, named volume, ports bound to 127.0.0.1); `api` waits for `db` healthy. `make up` / `make down`; CI job `docker`: `docker compose config --quiet` + `docker build`. No Go code changes.
 - [agent] Verified: `make up` → db healthy, `curl /health` 200, JSON request log line in `docker compose logs api`, `psql` → PostgreSQL 19.0; image 8.6 MB, `exec sh` fails (no shell), user 65532 (nonroot); `make down` removes containers and network, keeps the volume.
 - [agent] Codex review of PR #12: (1) `pg_isready` over the socket can pass during first init (temporary socket-only server) → fixed: `-h 127.0.0.1`; re-verified on a fresh volume. (2) Docker Engine < 28.0 lets LAN peers reach ports published on 127.0.0.1 → not applicable (Engine 29.8), noted only.
+
+## 2026-12-15 — Go basics, lesson 1: variables and types (issue #13)
+
+- [agent] Explanation: fixed types, `var` vs `:=`, `:=` creates and `=` changes, zero values, no implicit conversion (`int / int` drops the fraction). Exercise `learn/01_variables/`: `Price`, `PriceForMember`, `AveragePerHour` (stubs + test). Test checked against a private reference solution.
+- [owner] Wrote all three functions by hand; used `=` (not `:=`) inside the `if`, so the discount reaches the outer `price`. Test, `go vet`, `golangci-lint` green.
+- [owner] Own question before coding: converting an `int` variable to `float64` needs a new variable? [agent] Yes or inline; `float64(x)` makes a new value and leaves `x` an `int`.
+- [agent] Tied to `internal/config/config.go`: `cfg := Config{...}` (22), `cfg.Port = port` (36), `Atoi` as a string → int conversion that can fail (29), `Config{}` as zero values (31).
