@@ -163,3 +163,10 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Explanation: function syntax, multiple return values (`_` to drop one), errors as values (`error`, `nil`, `errors.New`, `if err != nil`) vs Python `raise`/`try`, `import` (unused import is a compile error). Exercise `learn/02_functions/`: `SplitBill`, `ParseHours`, `PriceFromText`. Test checked against a private reference solution.
 - [owner] Wrote all three by hand. First run: 3 failures from two bugs, `ParseHours` returned `0, nil` instead of `hours, nil`; `PriceFromText` replaced the error with `errors.New("wrong hours")` instead of passing it up. Owner asked how to read test output; [agent] explained `--- FAIL`, `file:line`, got vs `want`, fix the lowest function first. Owner fixed both; test, `go vet`, `golangci-lint` green.
 - [agent] Tied to our code: `cmd/api/main.go` (18–23 check at the top, 34 `run() error`, 44–47 pass the error up), `config.Load() (Config, error)`, `fmt.Errorf("PORT: %w", err)` as the way to add context without losing the original error.
+
+## 2026-12-15 — Go basics, lesson 3: structs and methods (issue #13)
+
+- [agent] Explanation: `type X struct` ↔ `@dataclass`, struct literal with field names (missing fields get zero values, `Court{}` all zero), exported = capital letter, methods with a receiver ↔ `self`, constructor `NewXxx` returning `(X, error)`, value receiver gets a copy (pointer receiver is lesson 4). Exercise `learn/03_structs/`: `Court`, `NewCourt`, `Price`, `Label`; stub without fields, so the test starts as a compile error. Test checked against a private reference solution.
+- [owner] Wrote the fields, `NewCourt` and both methods by hand; test green on the first run, `go vet`, `golangci-lint` green.
+- [agent] Tied to our code: `Config` struct, literal, `cfg.Port = port`, `Config{}` on error, `Load` as a constructor; `statusRecorder` (lowercase = package-private), `newStatusRecorder`, methods on `*statusRecorder` (why `*`: lesson 4), embedded field (lesson 5).
+- [agent] Quiz question 2 was unclear (hypothetical `Rename` not marked as such); lesson: mark invented code in questions as "suppose someone added".

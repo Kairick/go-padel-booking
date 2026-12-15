@@ -202,3 +202,13 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 2. What happens with `x := SplitBill(100, 3)`?
    - [owner] An error; you have to take both values explicitly.
    - [agent] Correct, and it is a compile error: `assignment mismatch: 1 variable but SplitBill returns 2 values`. Wording: these are not parameters but variables that receive the results: `each, rest := ...` or `each, _ := ...`.
+
+## 2026-12-15 — Go basics, lesson 3: structs and methods
+
+1. `c := Court{Name: "Court 3"}`: what are `c.PricePerHour`, `c.Indoor`, `c.Price(2)`?
+   - [owner] 0 and false; `c.Price(2)` should be an error, parameters can't be called like that?
+   - [agent] First two correct. `c.Price(2)` is `0`, no error: `Price` is a method (`func (c Court) Price`), not a field; `PricePerHour` is the field. No parentheses → field (`self.price_per_hour`), parentheses → method call (`self.price(2)`). It runs `0 * 2`. Checked with `go run`: `0 false 0`.
+   - [owner] Mistook `Price` for a field; now clear: hours × rate, and the rate is `0` because it was not set.
+2. `func (c Court) Rename(name string) { c.Name = name }`, then `c := Court{Name: "Court 1"}; c.Rename("Center")`: what is `c.Name`?
+   - [owner] Where does `Rename` come from? Its scope is inside the method, so not sure what happens.
+   - [agent] The question was unclear: `Rename` was a hypothetical method added in the question itself. The scope intuition is the right track: with a value receiver the method gets a copy of `c`, changes the copy, and the copy is dropped on return. `c.Name` stays `"Court 1"` (checked: inside the method `Center`, after it `Court 1`). No compile error, and `go vet` says nothing either. Fix: pointer receiver `(c *Court)`, lesson 4.
