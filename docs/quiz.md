@@ -193,3 +193,12 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
    - [agent] `Atoi` returns two values (lesson 2). `err` is `nil` on success; on `"abc"` the number is `0` and `err` is `strconv.Atoi: parsing "abc": invalid syntax` (checked with `env PORT=abc go run ./cmd/api`).
 4. [owner asks] `float64` vs `float32`; what if the lesson function returns `float32`?
    - [agent] 8 vs 4 bytes, ~15–16 vs ~7 significant digits; Python `float` is `float64`, the default in Go. With `float32` the lesson file compiles, but the test does not: `math.Abs` takes `float64` and Go will not convert `float32` to it on its own.
+
+## 2026-12-15 — Go basics, lesson 2: functions, multiple return values, errors as values
+
+1. `hours, _ := ParseHours(s); return hours * 40, nil`: what does `PriceFromText("abc")` return, and why is it dangerous for a booking service?
+   - [owner] The error is silently skipped; with a booking it looks like everything went fine.
+   - [agent] Correct; the exact result is `0, nil`: on error `ParseHours` returns `0`, so the price is `0` with no error, a free booking that looks valid. `_` throws the error away, and Go does not raise it on its own.
+2. What happens with `x := SplitBill(100, 3)`?
+   - [owner] An error; you have to take both values explicitly.
+   - [agent] Correct, and it is a compile error: `assignment mismatch: 1 variable but SplitBill returns 2 values`. Wording: these are not parameters but variables that receive the results: `each, rest := ...` or `each, _ := ...`.

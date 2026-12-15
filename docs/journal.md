@@ -157,3 +157,9 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [owner] Wrote all three functions by hand; used `=` (not `:=`) inside the `if`, so the discount reaches the outer `price`. Test, `go vet`, `golangci-lint` green.
 - [owner] Own question before coding: converting an `int` variable to `float64` needs a new variable? [agent] Yes or inline; `float64(x)` makes a new value and leaves `x` an `int`.
 - [agent] Tied to `internal/config/config.go`: `cfg := Config{...}` (22), `cfg.Port = port` (36), `Atoi` as a string → int conversion that can fail (29), `Config{}` as zero values (31).
+
+## 2026-12-15 — Go basics, lesson 2: functions and errors (issue #13)
+
+- [agent] Explanation: function syntax, multiple return values (`_` to drop one), errors as values (`error`, `nil`, `errors.New`, `if err != nil`) vs Python `raise`/`try`, `import` (unused import is a compile error). Exercise `learn/02_functions/`: `SplitBill`, `ParseHours`, `PriceFromText`. Test checked against a private reference solution.
+- [owner] Wrote all three by hand. First run: 3 failures from two bugs, `ParseHours` returned `0, nil` instead of `hours, nil`; `PriceFromText` replaced the error with `errors.New("wrong hours")` instead of passing it up. Owner asked how to read test output; [agent] explained `--- FAIL`, `file:line`, got vs `want`, fix the lowest function first. Owner fixed both; test, `go vet`, `golangci-lint` green.
+- [agent] Tied to our code: `cmd/api/main.go` (18–23 check at the top, 34 `run() error`, 44–47 pass the error up), `config.Load() (Config, error)`, `fmt.Errorf("PORT: %w", err)` as the way to add context without losing the original error.

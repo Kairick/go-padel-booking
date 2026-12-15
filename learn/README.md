@@ -26,7 +26,7 @@ Finale: a walkthrough of one `curl localhost:8080/health` request through the co
 ## Progress
 
 - [x] 1. Variables and types
-- [ ] 2. Functions and errors
+- [x] 2. Functions and errors
 - [ ] 3. Structs and methods
 - [ ] 4. Pointers
 - [ ] 5. Interfaces and embedding
