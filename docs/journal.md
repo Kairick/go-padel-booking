@@ -191,3 +191,9 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Explanation: function types (`func(int) int` ↔ `Callable`), function literals (↔ multi-line `lambda`), closures that keep and change outer variables (no `nonlocal` needed), decorators (take `next`, return a wrapper), `defer` ↔ `finally`, `defer func() {...}()`. Exercise `learn/06_closures/`: `Discounter`, `Counter`, `WithFee`, `defer` in `Process`. Test checked against a private reference (`-race`).
 - [owner] Wrote `Discounter`, `Counter`, `WithFee` and the `defer` line by hand. Did not understand what `Process` models and replaced `"work "` with `"end"` (log `"start endend"`); [agent] walked both paths line by line; owner restored `"work "`; test, `go vet`, `golangci-lint` green.
 - [agent] Tied to our code: `health(logger)` closure, handler passed as a value to `mux.HandleFunc`, `logRequests` = `WithFee` shape, nested middleware = nested `WithFee`, `http.HandlerFunc(...)` as a type conversion to an `http.Handler`, `start` captured for `defer`, `defer` request log, `recover()` in `defer` ↔ `except`.
+
+## 2026-12-15 — Go basics, finale: walkthrough of `/health` (issue #13)
+
+- [agent] Built and ran the server on :18080, `curl` → 200 `{"status":"ok"}`, POST → 405, `/nope` → 404; three request log lines. Walked one `GET /health` through `main.go` → `router.go` → `middleware.go` → `status_recorder.go` in 23 steps, each tied to a lesson.
+- [owner] Explained in own words: why the middleware sees the status (mechanism completed by [agent]: `rec` passed instead of `w`, interface hides it, same pointer), why the `defer` log line has the final values, why a 405 from `mux` is logged (`logRequests` wraps `mux`).
+- Course result: lessons 1–6 and the finale done in one day; every line of `internal/httpapi` now maps to a lesson. Not covered yet: slices, maps, `for`/`range`, goroutines — to brief when stage 1 needs them.

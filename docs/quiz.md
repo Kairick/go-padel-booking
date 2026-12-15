@@ -239,3 +239,15 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 2. `defer` moved below `if fail { return ... }`: what is in `log` with `fail == true`?
    - [owner] "start end": defer runs after return.
    - [agent] Wrong: `"start "` (checked). `defer` registers the call when its line runs; the early return happens before that line, so nothing was registered and nothing runs at the end. "Runs after return" is true only for a defer already reached. Rule: put `defer` right after the thing it cleans up, before any return. Same bug as 0c-5b quiz question 1 (`defer` after `next.ServeHTTP`).
+
+## 2026-12-15 — Go basics, finale: one `GET /health` request through the code
+
+1. The handler never names `rec`; how does `logRequests` know the status was 200?
+   - [owner] We keep the status separately in the middleware, so we can get it.
+   - [agent] Direction right, mechanism missing: `logRequests` passes `rec` instead of `w` (`next.ServeHTTP(rec, r)`); the handler sees only the `http.ResponseWriter` interface, so `w.WriteHeader(200)` runs our `statusRecorder.WriteHeader`, which stores 200; `rec` is a pointer, so the middleware reads the same recorder in `defer`.
+2. The log `defer` is above `next.ServeHTTP`; why does the line have the final status and the whole duration?
+   - [owner] `defer` runs after the function finishes.
+   - [agent] Correct: the line only registers it; the body runs on exit, after the handler, so `rec.Status()` and `time.Since(start)` are read at the end. It is above the call so that it is registered even if the handler panics.
+3. `POST /health`: the handler never ran, `mux` answered 405. Why is it logged with `status=405`?
+   - [owner] Because `logRequests` is outside and wraps `mux`.
+   - [agent] Correct. And `mux` writes the 405 through the `w` it was given, which is our recorder, so the status is recorded the same way.
