@@ -221,3 +221,12 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 2. `var c *Court; c.Rename("Center")`: what happens?
    - [owner] The name changes.
    - [agent] Wrong. `var c *Court` holds the zero value of a pointer, `nil`: no `Court` exists. `Rename` runs `c.Name = name`, which goes to address nil → panic `invalid memory address or nil pointer dereference` (checked with `go run`; the stack trace names `main.(*Court).Rename` and the line). It compiles fine. Python analog: `AttributeError: 'NoneType' object has no attribute 'name'`. Guard: `if c == nil`, or create it: `c := &Court{}` / `NewCourt(...)`.
+
+## 2026-12-15 — Go basics, lesson 5: interfaces and embedding
+
+1. Without its own `Price` (fields kept), does `Total(m, coach, 2)` compile, and what does it return (court 40/h, discount 10, coach 30/h)?
+   - [owner] It compiles, but `MemberCourt` can't be used as `Priced`; it is just another object.
+   - [agent] Half right. It compiles, and `MemberCourt` IS `Priced`: the embedded `Court` lifts `Price` up, so the method set is complete. `Total` returns `80 + 60 = 140`: the discount is silently lost (checked on the reference with the method removed: `140, want 130`). That is why the test checks the price, not just compilation.
+2. Can `Total` use `a.Name`?
+   - [owner] Probably not, unless it is added to the interface, and then everyone must have it.
+   - [agent] Correct: only methods of `Priced` are visible through `a`. Detail: an interface lists only methods, not fields, so it would be a method (Go style `Name() string`) — and a type cannot have a field and a method with the same name (the `Status` clash from 0c-5), so the field would need renaming.

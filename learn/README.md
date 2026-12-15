@@ -29,6 +29,6 @@ Finale: a walkthrough of one `curl localhost:8080/health` request through the co
 - [x] 2. Functions and errors
 - [x] 3. Structs and methods
 - [x] 4. Pointers
-- [ ] 5. Interfaces and embedding
+- [x] 5. Interfaces and embedding
 - [ ] 6. Closures and `defer`
 - [ ] Finale: walkthrough of `/health`

@@ -179,3 +179,9 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [owner] Fixed `Rename` with one `*`, wrote `ApplyDiscount` and `NewCourt`; test, `go vet`, `golangci-lint` green on the first run.
 - [agent] Tied to our code: `newStatusRecorder` returns `&statusRecorder{...}`, pointer receivers, middleware and handler share one recorder through the same address (a value would log 200 always); `&http.Server{...}`, `*slog.Logger` in `main.go`.
 - [owner] Follow-up: nil pointer is not "returning nil", it is nil; `var c Court` vs `&Court{}` vs `var c *Court`.
+
+## 2026-12-15 — Go basics, lesson 5: interfaces and embedding (issue #13)
+
+- [agent] Explanation: interface ↔ `Protocol`, satisfied implicitly by having the methods (checked at compile time), a function taking an interface calls only its methods, embedding (field with only a type, fields and methods lifted), overriding a lifted method and calling the inner one explicitly (↔ `super()`). Exercise `learn/05_interfaces/`: `Coach.Price`, `Total(a, b Priced)`, `MemberCourt` embedding `Court` with its own `Price`. Test checked against a private reference; without the override it fails with 80/140.
+- [owner] Wrote all three steps by hand; test, `go vet`, `golangci-lint` green on the first run.
+- [agent] Tied to our code: `statusRecorder` = the same shape as `MemberCourt` (embedded `http.ResponseWriter` interface, own `Write`/`WriteHeader`, `Header` lifted, `r.ResponseWriter.WriteHeader` as `super()`); `next.ServeHTTP(rec, r)` works because `*statusRecorder` satisfies `http.ResponseWriter` — why the handler cannot tell; `http.Handler` lets middleware nest.
