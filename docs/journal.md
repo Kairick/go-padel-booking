@@ -241,3 +241,22 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
   5. DST test used `Errorf` on the count, then `got[0]` would panic and abort the package — exactly quiz question 3 of this task, written by the agent. → `Fatalf`.
 - [agent] `make vet test lint` green, 50 000 property checks green.
 - [agent] Mistake: rapid's failure files (`testdata/rapid/*.fail`, left from the agent's mutation checks) were committed with `git add -A`; found by [owner]. Removed, `testdata/rapid/` added to `.gitignore`.
+
+## 2026-12-16 — Task 1-2: PostgreSQL pool and `/ready` (issue #17)
+
+- [agent] Brief: connection pool ↔ SQLAlchemy `engine`, one per process, passed down like `logger`; `context.Context` from scratch (timeout via `WithTimeout` + `defer cancel()`, `r.Context()` cancelled when the client leaves; ↔ `asyncio.timeout`); `/health` (process alive, no DB) vs `/ready` (DB answers, 503 otherwise).
+- [owner] Choices: (1) `pgx` directly, not `database/sql` or `lib/pq` — "simpler and convenient, fits our needs"; (2) start without the DB, `/ready` 503 until it is back — "explicit, no accidental restarts"; (3) `DATABASE_URL` required, no default — "see the problem explicitly".
+- [agent] `pgxpool.New` in `run` (parses the URL; malformed → exit 1; connections open on demand), startup ping only logs; `httpapi.Pinger` interface (`*pgxpool.Pool` satisfies it), `GET /ready` with a 2 s timeout, shared `writeStatus` for `/health` and `/ready`; `DATABASE_URL` in `config`, `Makefile` (`?=`, overridable) and `compose.yaml` (host `db`).
+- [agent] Tests: `/ready` with a fake pinger (200 / 503, ping context has a deadline ≤ 2 s), `/health` never pings, missing `DATABASE_URL` is an error. Mutation check: removing the timeout or the required check fails a test.
+- [agent] Real scenario: `make up` → `/ready` 200; `docker compose stop db` → `/ready` 503, `/health` 200; `start db` → `/ready` 200, api restart count 0. Without a DB at start: warning, `/ready` 503, `/health` 200. No `DATABASE_URL` → `DATABASE_URL: required, not set`, exit 1. Malformed URL → exit 1, pgx masks the password (`padel:xxxxx@`). Password never in logs.
+- [owner] Reading the diff: asked when `defer pool.Close()` runs (at the end of `run`, which blocks in `srv.Serve` while the server works). [agent] Found: on SIGINT/SIGTERM the process dies, deferred calls never run, in-flight requests are cut. [owner] "Write it down, later" → issue #18, graceful shutdown before stage 7.
+- [owner] Why `health` in `router.go` but `ready` in its own file? [agent] History, not a rule; in Go a package is a directory, files share names without imports, so layout is only for reading. [agent → owner] One file per endpoint, `router.go` only registers routes, shared `writeStatus` in `respond.go`.
+- [owner] Should `DATABASE_URL` be split into user/password/host variables? [agent] Options: a keep, b `PG*` now, c keep until a real secret appears (stage 7/8). [owner] Chose c → issue #19.
+
+## 2026-12-16 — Task 1-2: Codex review of PR #20
+
+- [agent] Codex review, 3 findings, all reproduced first and all real; each fix has a test or a check that failed on the old code.
+  1. Malformed `DATABASE_URL` could print the password: pgx masks it only in some typos; with "@host" missing (`postgres://padel:s3cret/padel`) the parse error quotes it verbatim. The earlier journal line "pgx masks the password" was checked on one typo only — wrong as a general claim. → `openPool` returns a fixed error naming `DATABASE_URL`, pgx's message is dropped; `cmd/api/main_test.go` with four typos (the old wrap fails it).
+  2. `make run` interpolated the URL into the recipe, and make prints a recipe before running it: an overridden URL with a real password would show in the terminal; make would also eat a `$` in it. → the shell applies the default (`$${DATABASE_URL:-...}`), the env value is never printed; tested on make 3.81: default, env with `$`, override with a wrong password (→ 503, password not in the log).
+  3. Whitespace-only `DATABASE_URL` passed the required check; pgx reads it as "no options" and falls back to PG* variables or a local socket (reproduced: `user=kairick database=`). → `strings.TrimSpace`; test case.
+- [agent] Housekeeping: a test server from the agent's own check was left listening on :18085 (pkill pattern missed the go-build path); found by checking the ports, killed by PID.

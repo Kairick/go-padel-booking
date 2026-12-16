@@ -14,10 +14,13 @@ type Config struct {
 	Port      int        // PORT, 1–65535
 	LogLevel  slog.Level // LOG_LEVEL: debug, info, warn, error
 	LogFormat string     // LOG_FORMAT: text, json
+	// DatabaseURL is DATABASE_URL, required: a PostgreSQL URL such as
+	// postgres://user:password@host:5432/db. It holds a password: never log it.
+	DatabaseURL string
 }
 
 // Load reads the settings from the environment, using defaults for unset variables.
-// It returns an error naming the first variable with an invalid value.
+// It returns an error naming the first variable that is invalid or required but missing.
 func Load() (Config, error) {
 	cfg := Config{
 		Port:      8080,
@@ -59,6 +62,14 @@ func Load() (Config, error) {
 		default:
 			return Config{}, fmt.Errorf("LOG_FORMAT: %q, want text or json", v)
 		}
+	}
+
+	// Required, no default: a forgotten variable must not quietly point at localhost.
+	cfg.DatabaseURL = os.Getenv("DATABASE_URL")
+	// Whitespace only counts as missing: pgx would read it as "no options" and
+	// fall back to PG* variables or a local socket, i.e. to some other database.
+	if strings.TrimSpace(cfg.DatabaseURL) == "" {
+		return Config{}, fmt.Errorf("DATABASE_URL: required, not set")
 	}
 
 	return cfg, nil

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +19,7 @@ func TestHealth(t *testing.T) {
 		{"POST is not allowed", http.MethodPost, http.StatusMethodNotAllowed},
 	}
 
-	router := NewRouter(slog.New(slog.DiscardHandler))
+	router := NewRouter(slog.New(slog.DiscardHandler), &fakePinger{})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(tt.method, "/health", nil)
@@ -43,5 +44,20 @@ func TestHealth(t *testing.T) {
 				t.Errorf(`body["status"] = %q, want "ok"`, body["status"])
 			}
 		})
+	}
+}
+
+func TestHealthDoesNotTouchDatabase(t *testing.T) {
+	db := &fakePinger{err: errors.New("down")}
+	router := NewRouter(slog.New(slog.DiscardHandler), db)
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("/health with the database down = %d, want 200", rec.Code)
+	}
+	if db.called {
+		t.Error("/health pinged the database")
 	}
 }

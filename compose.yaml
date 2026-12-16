@@ -4,6 +4,8 @@ services:
     build: .
     environment:
       LOG_FORMAT: json # one JSON object per line, as in production
+      # Host "db" is the service name below; local-only password, as in POSTGRES_PASSWORD.
+      DATABASE_URL: postgres://padel:padel@db:5432/padel?sslmode=disable
     ports:
       - "127.0.0.1:8080:8080" # reachable only from this machine
     depends_on:
