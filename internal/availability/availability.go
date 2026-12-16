@@ -1,14 +1,19 @@
 // Package availability computes free court slots for one day.
 //
-// A day is cut into a fixed grid from opening time: slots of one length,
-// back to back (option A of the 1-1 brief). A slot that does not fit before
-// closing is dropped. There is no database here: busy intervals are an input.
+// A day is cut into a fixed grid of one-hour slots from opening time, back to
+// back (option A of the 1-1 brief). Opening hours must be a whole number of
+// slots, so no time is lost at the end of the day. There is no database here:
+// busy intervals are an input.
 package availability
 
 import (
 	"errors"
 	"time"
 )
+
+// SlotLength is the length of every slot. Owner's decision: one hour, as in
+// the Batumi clubs; two slots in a row make two hours, enough for an americano.
+const SlotLength = time.Hour
 
 // Interval is the time range [Start, End): Start is included, End is not.
 // So 10:00–11:00 and 11:00–12:00 do not overlap.
@@ -27,11 +32,10 @@ type Schedule struct {
 	// Location is the club's time zone; opening hours are local wall-clock time.
 	Location *time.Location
 	// Open and Close are wall-clock times as an offset from midnight,
-	// e.g. 8*time.Hour for 08:00. Close must be after Open, on the same day.
+	// e.g. 8*time.Hour for 08:00. Close must be after Open, on the same day,
+	// and Close - Open must be a whole number of slots.
 	Open  time.Duration
 	Close time.Duration
-	// SlotLength is the length of every slot, e.g. 60 or 90 minutes.
-	SlotLength time.Duration
 }
 
 // FreeSlots returns the grid slots of the given date that overlap no busy
@@ -48,8 +52,8 @@ func FreeSlots(s Schedule, date time.Time, busy []Interval) ([]Interval, error) 
 	closing := time.Date(y, m, d, 0, int(s.Close/time.Minute), 0, 0, s.Location)
 
 	var free []Interval
-	for start := open; !start.Add(s.SlotLength).After(closing); start = start.Add(s.SlotLength) {
-		slot := Interval{Start: start, End: start.Add(s.SlotLength)}
+	for start := open; !start.Add(SlotLength).After(closing); start = start.Add(SlotLength) {
+		slot := Interval{Start: start, End: start.Add(SlotLength)}
 		if !overlapsAny(slot, busy) {
 			free = append(free, slot)
 		}
@@ -70,12 +74,12 @@ func (s Schedule) validate() error {
 	switch {
 	case s.Location == nil:
 		return errors.New("schedule: no time zone")
-	case s.SlotLength < time.Minute:
-		return errors.New("schedule: slot length must be at least a minute")
 	case s.Open < 0 || s.Close > 24*time.Hour:
 		return errors.New("schedule: opening hours must be within one day")
 	case s.Close <= s.Open:
 		return errors.New("schedule: close must be after open")
+	case (s.Close-s.Open)%SlotLength != 0:
+		return errors.New("schedule: opening hours must be a whole number of one-hour slots")
 	}
 	return nil
 }

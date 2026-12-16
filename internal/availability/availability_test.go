@@ -5,20 +5,26 @@ import (
 	"time"
 )
 
-func prague(t testing.TB) *time.Location {
+// tbilisi is the time zone of our base clubs in Batumi (Georgia has no DST).
+func tbilisi(t testing.TB) *time.Location { return loadLocation(t, "Asia/Tbilisi") }
+
+// prague has DST: it checks that clock changes do not move opening hours.
+func prague(t testing.TB) *time.Location { return loadLocation(t, "Europe/Prague") }
+
+func loadLocation(t testing.TB, name string) *time.Location {
 	t.Helper()
-	loc, err := time.LoadLocation("Europe/Prague")
+	loc, err := time.LoadLocation(name)
 	if err != nil {
-		t.Fatalf("load time zone: %v", err)
+		t.Fatalf("load time zone %s: %v", name, err)
 	}
 	return loc
 }
 
 func TestFreeSlots(t *testing.T) {
-	loc := prague(t)
+	loc := tbilisi(t)
 	day := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
 	at := func(h, m int) time.Time { return time.Date(2026, 12, 16, h, m, 0, 0, loc) }
-	hourly := Schedule{Location: loc, Open: 8 * time.Hour, Close: 23 * time.Hour, SlotLength: time.Hour}
+	hourly := Schedule{Location: loc, Open: 8 * time.Hour, Close: 23 * time.Hour}
 
 	tests := []struct {
 		name      string
@@ -35,14 +41,9 @@ func TestFreeSlots(t *testing.T) {
 			wantCount: 15, wantFirst: at(8, 0), wantLast: at(22, 0),
 		},
 		{
-			name:      "90 min fits exactly",
-			schedule:  Schedule{Location: loc, Open: 8 * time.Hour, Close: 23 * time.Hour, SlotLength: 90 * time.Minute},
-			wantCount: 10, wantFirst: at(8, 0), wantLast: at(21, 30),
-		},
-		{
-			name:      "last 90 min slot does not fit before closing",
-			schedule:  Schedule{Location: loc, Open: 8 * time.Hour, Close: 22 * time.Hour, SlotLength: 90 * time.Minute},
-			wantCount: 9, wantFirst: at(8, 0), wantLast: at(20, 0),
+			name:      "club opening on the half hour",
+			schedule:  Schedule{Location: loc, Open: 8*time.Hour + 30*time.Minute, Close: 22*time.Hour + 30*time.Minute},
+			wantCount: 14, wantFirst: at(8, 30), wantLast: at(21, 30),
 		},
 		{
 			name:      "busy slot removed",
@@ -101,7 +102,7 @@ func TestFreeSlots(t *testing.T) {
 // opens at 08:00 local time, which is 06:00 UTC instead of 07:00 UTC.
 func TestFreeSlotsDSTDay(t *testing.T) {
 	loc := prague(t)
-	s := Schedule{Location: loc, Open: 8 * time.Hour, Close: 23 * time.Hour, SlotLength: time.Hour}
+	s := Schedule{Location: loc, Open: 8 * time.Hour, Close: 23 * time.Hour}
 
 	for _, tc := range []struct {
 		date        time.Time
@@ -128,17 +129,17 @@ func TestFreeSlotsDSTDay(t *testing.T) {
 }
 
 func TestFreeSlotsInvalidSchedule(t *testing.T) {
-	loc := prague(t)
+	loc := tbilisi(t)
 	day := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name     string
 		schedule Schedule
 	}{
-		{"no time zone", Schedule{Open: 8 * time.Hour, Close: 23 * time.Hour, SlotLength: time.Hour}},
-		{"zero slot length", Schedule{Location: loc, Open: 8 * time.Hour, Close: 23 * time.Hour}},
-		{"close before open", Schedule{Location: loc, Open: 23 * time.Hour, Close: 8 * time.Hour, SlotLength: time.Hour}},
-		{"close equals open", Schedule{Location: loc, Open: 8 * time.Hour, Close: 8 * time.Hour, SlotLength: time.Hour}},
-		{"close after midnight", Schedule{Location: loc, Open: 8 * time.Hour, Close: 25 * time.Hour, SlotLength: time.Hour}},
+		{"no time zone", Schedule{Open: 8 * time.Hour, Close: 23 * time.Hour}},
+		{"hours not a whole number of slots", Schedule{Location: loc, Open: 8 * time.Hour, Close: 22*time.Hour + 30*time.Minute}},
+		{"close before open", Schedule{Location: loc, Open: 23 * time.Hour, Close: 8 * time.Hour}},
+		{"close equals open", Schedule{Location: loc, Open: 8 * time.Hour, Close: 8 * time.Hour}},
+		{"close after midnight", Schedule{Location: loc, Open: 8 * time.Hour, Close: 25 * time.Hour}},
 	}
 	for _, tt := range tests {
 		if _, err := FreeSlots(tt.schedule, day, nil); err == nil {
