@@ -230,3 +230,13 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [owner] Decided: one slot length for everyone, 60 min. Why: our base is Batumi, where slots are one hour; two slots in a row make two hours, a normal length for an americano (three is awkward). Clubs with both 60 and 90 at once would leave gaps. Example hours 08:00–23:00; opening hours stay a club setting.
 - [agent → owner] Leftover still possible with hours like 08:00–22:30, so option 1: opening hours must be a whole number of slots, otherwise a validation error. Proposed by the agent, not picked by the owner explicitly.
 - [agent] `SlotLength` is now a package constant, removed from `Schedule`. Tests: 90 min cases replaced by "club opening on the half hour" and an invalid 08:00–22:30 schedule; table tests use `Asia/Tbilisi` (Batumi, no DST), the DST test keeps `Europe/Prague`; property test generates whole-hour opening hours and checks a new property: without busy intervals slots cover the opening hours back to back. 20 000 random checks green; removing the new validation fails a test.
+
+## 2026-12-16 — Task 1-1: Codex review of PR #16
+
+- [agent] Codex review, 5 findings, all real and fixed; each fix has a test that failed on the old code first.
+  1. Clock-change day: validation checked wall-clock hours, the loop used real time. Prague 2026-03-29 02:30–03:30 (does not exist that day) returned no slots and no error; the property test could hit it and fail at random. → `FreeSlots` checks the real span after resolving the time zone (positive, whole slots), else an error; deterministic test `TestFreeSlotsNonexistentHours`; the property test allows an error only on a clock-change day.
+  2. Sub-minute hours (08:00:30) were silently cut to whole minutes, offering time before opening. → validation: whole minutes only.
+  3. Empty busy interval [09:30, 09:30) removed the 09:00 slot. → `Overlaps` is false for empty or inverted intervals; table case.
+  4. The property test used the same `Overlaps` as the code, so a bug there could pass both. → independent `shareTime` (later start before earlier end) in the test; table case "busy interval inside a slot" (09:30–09:45, quiz question 1). Mutation check: `Overlaps` that misses inner bookings now fails the property test.
+  5. DST test used `Errorf` on the count, then `got[0]` would panic and abort the package — exactly quiz question 3 of this task, written by the agent. → `Fatalf`.
+- [agent] `make vet test lint` green, 50 000 property checks green.

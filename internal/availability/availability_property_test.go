@@ -34,7 +34,12 @@ func TestFreeSlotsProperties(t *testing.T) {
 
 		free, err := FreeSlots(s, date, busy)
 		if err != nil {
-			t.Fatalf("FreeSlots: %v", err)
+			// Allowed only on a clock-change day, where the hours can resolve to a
+			// span that is not whole slots (covered by TestFreeSlotsNonexistentHours).
+			if _, offMidnight := midnight.Zone(); offMidnight == zoneOffsetAtEnd(midnight) {
+				t.Fatalf("FreeSlots on a normal day: %v", err)
+			}
+			t.Skip("clock-change day, hours rejected:", err)
 		}
 		all, err := FreeSlots(s, date, nil)
 		if err != nil {
@@ -51,7 +56,7 @@ func TestFreeSlotsProperties(t *testing.T) {
 				t.Fatalf("slot %v is outside opening hours %v–%v", slot, open, closing)
 			}
 			for _, b := range busy {
-				if slot.Overlaps(b) {
+				if shareTime(slot, b) {
 					t.Fatalf("free slot %v overlaps busy %v", slot, b)
 				}
 			}
@@ -71,11 +76,31 @@ func TestFreeSlotsProperties(t *testing.T) {
 		}
 		// Nothing free is lost: every grid slot that touches no busy interval is returned.
 		for _, slot := range all {
-			if !overlapsAny(slot, busy) && !slices.ContainsFunc(free, func(f Interval) bool {
+			if !slices.ContainsFunc(busy, func(b Interval) bool { return shareTime(slot, b) }) && !slices.ContainsFunc(free, func(f Interval) bool {
 				return f.Start.Equal(slot.Start) && f.End.Equal(slot.End)
 			}) {
 				t.Fatalf("grid slot %v touches no busy interval but is missing", slot)
 			}
 		}
 	})
+}
+
+// shareTime is an overlap check written independently of Interval.Overlaps,
+// so a bug there cannot hide here: the later start must be before the earlier end.
+func shareTime(a, b Interval) bool {
+	latestStart, earliestEnd := a.Start, a.End
+	if b.Start.After(latestStart) {
+		latestStart = b.Start
+	}
+	if b.End.Before(earliestEnd) {
+		earliestEnd = b.End
+	}
+	return latestStart.Before(earliestEnd)
+}
+
+// zoneOffsetAtEnd returns the UTC offset at the end of the day that starts at midnight.
+func zoneOffsetAtEnd(midnight time.Time) int {
+	y, m, d := midnight.Date()
+	_, off := time.Date(y, m, d, 23, 59, 0, 0, midnight.Location()).Zone()
+	return off
 }

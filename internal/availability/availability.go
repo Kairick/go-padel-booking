@@ -22,9 +22,11 @@ type Interval struct {
 	End   time.Time
 }
 
-// Overlaps reports whether a and b share at least one moment.
+// Overlaps reports whether a and b share at least one moment. An empty or
+// inverted interval (End not after Start) contains no time and overlaps nothing.
 func (a Interval) Overlaps(b Interval) bool {
-	return a.Start.Before(b.End) && b.Start.Before(a.End)
+	return a.Start.Before(a.End) && b.Start.Before(b.End) &&
+		a.Start.Before(b.End) && b.Start.Before(a.End)
 }
 
 // Schedule is a club's working day.
@@ -50,6 +52,11 @@ func FreeSlots(s Schedule, date time.Time, busy []Interval) ([]Interval, error) 
 	// wall clock, so a DST change at night does not move opening hours.
 	open := time.Date(y, m, d, 0, int(s.Open/time.Minute), 0, 0, s.Location)
 	closing := time.Date(y, m, d, 0, int(s.Close/time.Minute), 0, 0, s.Location)
+	// On a clock-change day the real time between them can differ from the
+	// wall-clock hours, or be zero if the hours do not exist that day.
+	if span := closing.Sub(open); span <= 0 || span%SlotLength != 0 {
+		return nil, errors.New("schedule: on this date, after the clock change, opening hours are not a whole number of one-hour slots")
+	}
 
 	var free []Interval
 	for start := open; !start.Add(SlotLength).After(closing); start = start.Add(SlotLength) {
@@ -76,6 +83,8 @@ func (s Schedule) validate() error {
 		return errors.New("schedule: no time zone")
 	case s.Open < 0 || s.Close > 24*time.Hour:
 		return errors.New("schedule: opening hours must be within one day")
+	case s.Open%time.Minute != 0 || s.Close%time.Minute != 0:
+		return errors.New("schedule: opening hours must be whole minutes")
 	case s.Close <= s.Open:
 		return errors.New("schedule: close must be after open")
 	case (s.Close-s.Open)%SlotLength != 0:

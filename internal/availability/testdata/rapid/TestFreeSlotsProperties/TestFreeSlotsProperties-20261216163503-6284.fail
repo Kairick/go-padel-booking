@@ -1,0 +1,27 @@
+# 2026/12/16 16:35:03.280316 [TestFreeSlotsProperties] [rapid] draw openMin: 0
+# 2026/12/16 16:35:03.280324 [TestFreeSlotsProperties] [rapid] draw hours: 1
+# 2026/12/16 16:35:03.280326 [TestFreeSlotsProperties] [rapid] draw dayOfYear: 0
+# 2026/12/16 16:35:03.280328 [TestFreeSlotsProperties] [rapid] draw busyCount: 1
+# 2026/12/16 16:35:03.280329 [TestFreeSlotsProperties] [rapid] draw busyStartMin: 1
+# 2026/12/16 16:35:03.280331 [TestFreeSlotsProperties] [rapid] draw busyLenMin: 1
+# 2026/12/16 16:35:03.280332 [TestFreeSlotsProperties] free slot {2026-01-01 00:00:00 +0100 CET 2026-01-01 01:00:00 +0100 CET} overlaps busy {2026-01-01 00:01:00 +0100 CET 2026-01-01 00:02:00 +0100 CET}
+# 
+v0.4.8#5988196549907425514
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x1
+0x0
+0x0
+0x1
+0x0
+0x0
+0x0
