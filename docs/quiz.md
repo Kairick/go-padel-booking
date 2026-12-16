@@ -275,3 +275,15 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 3. Count check changed from `Fatalf` to `Errorf`, `FreeSlots` always returns an empty slice: what is in the output?
    - [owner] The error is printed and the test goes on.
    - [agent] Half: it goes on to `got[0]`, which panics (index out of range); a panic aborts the whole test binary, so the remaining tests do not run and the output is a stack trace. Checked with a small test. That is why the count check uses `Fatalf`.
+
+## 2026-12-16 — Task 1-2: PostgreSQL pool and `/ready`
+
+1. The DB accepts TCP but never answers; `curl /ready`: what and when? And without `context.WithTimeout` (Ping gets plain `r.Context()`)?
+   - [owner] After the timeout it returns an error; without the timeout the error would not be caught.
+   - [agent] First part right: 503 `{"status":"unavailable"}` after ~2 s, log `context deadline exceeded`. Second imprecise: no error would happen at all — `Ping` waits forever and the request hangs (curl has no default timeout) until the client disconnects and `r.Context()` is cancelled. A Kubernetes probe gives up after 1 s, but the handler keeps hanging; each probe adds one more. The timeout guarantees an answer within 2 s.
+2. Someone adds a DB ping to `/health`; Kubernetes restarts a pod when `/health` fails. DB down for 5 min, 3 pods: what happens?
+   - [owner] Kubernetes restarts everything when the DB falls, though the pods are not at fault.
+   - [agent] Correct. Plus: restarts do not bring the DB back, and after repeated failures Kubernetes backs off (up to 5 min), so when the DB returns the pods may still be waiting and recover later than they could. Now: `/ready` 503 takes them out of traffic, they stay alive and are back on the next check (seen in the real scenario: 0 restarts).
+3. `NewRouter` takes a `Pinger`; why does `NewRouter(logger, pool)` with a `*pgxpool.Pool` compile, and what does it give tests?
+   - [owner] It implements the protocol; tests can swap in a test object without touching the real DB.
+   - [agent] Correct: interfaces are satisfied implicitly (↔ `Protocol`), `*pgxpool.Pool` has `Ping(ctx context.Context) error`; checked at compile time. Tests use `fakePinger` and check 503 without stopping a real DB.
