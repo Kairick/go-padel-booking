@@ -202,3 +202,42 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 
 - [agent] Codex review, 4 findings, all real and fixed: (1) lesson 2 tests accepted any error for `"abc"`, so replacing the `Atoi` error passed → `ParseHours("abc")` and `PriceFromText("abc")` must return a `*strconv.NumError` (`errors.As`); (2) lesson 6 `TestCounter` passed with one shared, reset count → first counter must return 4 after a second one is made; (3) README did not say the files now hold finished solutions with the original TODO prompts → note added; (4) README called Python "pass by reference" → reworded (names share one object; Go copies values, a pointer makes sharing explicit).
 - [agent] Verified: owner's solutions still pass; each broken variant (generic error for `"abc"`, shared counter) now fails its test; `go vet`, `golangci-lint` green. Tests were strengthened, not weakened.
+
+## 2026-12-16 — Stage 1 plan and task 1-1 brief (issue #15)
+
+- [agent] Stage 1 split into 1-1 free slots as a pure function, 1-2 DB connection, 1-3 migrations, 1-4 query layer + tests on real PostgreSQL, 1-5 `GET /clubs/{id}/slots`. [owner] Accepted the order.
+- [agent → owner] Bookings do not exist until stage 2 (their model is a stage 2 brief), so in stage 1 busy intervals are an input parameter, no bookings table. [owner] Yes.
+- [agent] Options for cutting a day into slots: A fixed grid from opening, back to back; B start every 30 min; C as B with length chosen by the client. Recommended A.
+- [owner] Chose A. Why: in the owner's real club slots are fixed one-hour blocks and cannot be chosen otherwise; other clubs use 90 min because an hour is often too short for a full game. So slot length (60/90) is a club setting.
+
+## 2026-12-16 — Go basics, lesson 7: slices and loops (issue #15)
+
+- [owner] Question before the lesson: doesn't a slice need its length at creation? [agent] That is an array (`[3]int`, length in the type); a slice is `{ptr, len, cap}` over an array, `append` grows it and moves to a new array when `cap` runs out, so `s = append(s, x)`.
+- [owner] Question: how does a slice from index 2 to 4 of a 5-element array look? [agent] `a[low:high]` as in Python (half-open, no negative indexes or step), but it shares memory instead of copying; shown with `go run`: writing through the slice changes the array, `append` within `cap` overwrites the array's next element, past `cap` it moves and the link breaks; `slices.Clone` for a real copy.
+- [agent] Exercise `learn/07_slices/`: `Total`, `HourStarts`, `FreeHours` (simplified "schedule minus bookings"), planted bug in `Shift` (`range` value is a copy; caught by `ineffassign`). Test checked against a private reference solution.
+- [owner] Wrote all four by hand; fixed `Shift` by writing back through `hours[n]`. Test (`-race`), `go vet`, `golangci-lint` green. [agent] Style notes only: `sum += p`, a flag name that says what it means (`taken`), `break` once found, `hours[i] += delta` without the copy.
+
+## 2026-12-16 — Task 1-1: `internal/availability` (issue #15)
+
+- [owner] Asked the agent to write the API, code and tests in one go and explain `time` afterwards (the API sketch was not shown before the code).
+- [agent] `Interval` [Start, End) with `Overlaps`, `Schedule` (time zone, `Open`/`Close` as wall-clock offset from midnight, `SlotLength`), `FreeSlots(schedule, date, busy) ([]Interval, error)`. Opening time is built with `time.Date(..., minute, ..., loc)` from the wall clock, not midnight + duration, so a DST night does not move it. Closing past midnight is not supported (validation error).
+- [agent] Tests: table-driven (60/90 min, last slot not fitting, busy slot, busy across two slots, busy ending at slot start, another day), DST day in Europe/Prague (2026-03-29: 08:00 local = 06:00 UTC), invalid schedules; property-based with `pgregory.net/rapid` (new dependency, chosen by the agent: shrinks failing cases; `testing/quick` is frozen): slot length, inside opening hours, no overlap with busy, ordered, nothing free lost.
+- [agent] Mutation check by hand: inclusive boundaries, last slot past closing, open = midnight + duration — each makes a test fail. The DST bug is caught only by the DST test, not by the property test (it does not check where the grid starts).
+
+## 2026-12-16 — Task 1-1: slot length fixed at one hour (issue #15)
+
+- [owner] Before the PR: with 60/90 min slots, 30 minutes can be left over at the end of the day and lost. [agent] Confirmed: the code dropped the remainder silently (e.g. 90 min, 08:00–22:00 → 30 min lost), and a test pinned that as correct. Options: 1 reject hours that are not a whole number of slots, 2 sell a shorter last slot, 3 grid from closing (gap in the morning); also per-court length, per-time-of-day length, client-chosen length (C).
+- [owner] Decided: one slot length for everyone, 60 min. Why: our base is Batumi, where slots are one hour; two slots in a row make two hours, a normal length for an americano (three is awkward). Clubs with both 60 and 90 at once would leave gaps. Example hours 08:00–23:00; opening hours stay a club setting.
+- [agent → owner] Leftover still possible with hours like 08:00–22:30, so option 1: opening hours must be a whole number of slots, otherwise a validation error. Proposed by the agent, not picked by the owner explicitly.
+- [agent] `SlotLength` is now a package constant, removed from `Schedule`. Tests: 90 min cases replaced by "club opening on the half hour" and an invalid 08:00–22:30 schedule; table tests use `Asia/Tbilisi` (Batumi, no DST), the DST test keeps `Europe/Prague`; property test generates whole-hour opening hours and checks a new property: without busy intervals slots cover the opening hours back to back. 20 000 random checks green; removing the new validation fails a test.
+
+## 2026-12-16 — Task 1-1: Codex review of PR #16
+
+- [agent] Codex review, 5 findings, all real and fixed; each fix has a test that failed on the old code first.
+  1. Clock-change day: validation checked wall-clock hours, the loop used real time. Prague 2026-03-29 02:30–03:30 (does not exist that day) returned no slots and no error; the property test could hit it and fail at random. → `FreeSlots` checks the real span after resolving the time zone (positive, whole slots), else an error; deterministic test `TestFreeSlotsNonexistentHours`; the property test allows an error only on a clock-change day.
+  2. Sub-minute hours (08:00:30) were silently cut to whole minutes, offering time before opening. → validation: whole minutes only.
+  3. Empty busy interval [09:30, 09:30) removed the 09:00 slot. → `Overlaps` is false for empty or inverted intervals; table case.
+  4. The property test used the same `Overlaps` as the code, so a bug there could pass both. → independent `shareTime` (later start before earlier end) in the test; table case "busy interval inside a slot" (09:30–09:45, quiz question 1). Mutation check: `Overlaps` that misses inner bookings now fails the property test.
+  5. DST test used `Errorf` on the count, then `got[0]` would panic and abort the package — exactly quiz question 3 of this task, written by the agent. → `Fatalf`.
+- [agent] `make vet test lint` green, 50 000 property checks green.
+- [agent] Mistake: rapid's failure files (`testdata/rapid/*.fail`, left from the agent's mutation checks) were committed with `git add -A`; found by [owner]. Removed, `testdata/rapid/` added to `.gitignore`.

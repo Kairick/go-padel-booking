@@ -22,6 +22,7 @@ The files in `learn/NN_topic/` hold the owner's finished solutions. The `TODO(ow
 | 4 | Pointers `*` and `&` | Python names share one object; Go copies values, a pointer makes sharing explicit | `newStatusRecorder` returns `*statusRecorder` |
 | 5 | Interfaces and embedding | `Protocol` | `http.Handler`, `http.ResponseWriter` in `internal/httpapi/` |
 | 6 | Functions as values, closures, `defer` | decorators and `try/finally` | `health(logger)`, `logRequests`, `recoverPanics` |
+| 7 | Slices, `append`, `for`/`range` (added in stage 1) | `list`, but a slice is a window on a shared array | `internal/availability` (task 1-1) |
 
 Finale: a walkthrough of one `curl localhost:8080/health` request through the code: `cmd/api/main.go` → `router.go` → `middleware.go` → `status_recorder.go` → response and log. Done when the owner can explain every line.
 
@@ -34,3 +35,4 @@ Finale: a walkthrough of one `curl localhost:8080/health` request through the co
 - [x] 5. Interfaces and embedding
 - [x] 6. Closures and `defer`
 - [x] Finale: walkthrough of `/health`
+- [x] 7. Slices and loops (stage 1, issue #15)
