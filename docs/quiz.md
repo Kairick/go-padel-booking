@@ -263,3 +263,15 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 3. A slice is passed to `Shift` by value. Why does `hours[n] = h` change the caller's slice, when in lesson 4 changing a struct passed by value did not?
    - [owner] Because the data sits in memory and we change it there.
    - [agent] Correct in essence. The copied header holds a pointer to the array, so both copies write to the same data; a struct is copied whole with its data. A slice behaves like a struct with a pointer inside (like `*Court` in lesson 4).
+
+## 2026-12-16 — Task 1-1: free slots (`internal/availability`)
+
+1. Hourly schedule 08:00–23:00 (15 slots), busy 09:30–09:45. How many free slots, which one is gone?
+   - [owner] Restated the rule: intervals must not overlap, start of one vs end of the other.
+   - [agent] Rule right, answer missing: 14 slots, 09:00–10:00 gone (09:00 < 09:45 and 09:30 < 10:00); 10:00–11:00 stays (10:00 < 09:45 is false). Phrase to remember: two intervals overlap if each starts before the other ends.
+2. 2026-10-25 in Prague (clocks go back at 03:00, a 25-hour day): first slot with `midnight.Add(8 * time.Hour)` and with our `time.Date`?
+   - [owner] Always 08:00, it is local time.
+   - [agent] True only for our code. Checked with `go run`: `midnight+8h: 07:00 CET`, `time.Date: 08:00 CET`. `Add` counts real elapsed hours; `time.Date` names the wall-clock time. In spring the same bug gives 09:00.
+3. Count check changed from `Fatalf` to `Errorf`, `FreeSlots` always returns an empty slice: what is in the output?
+   - [owner] The error is printed and the test goes on.
+   - [agent] Half: it goes on to `got[0]`, which panics (index out of range); a panic aborts the whole test binary, so the remaining tests do not run and the output is a stack trace. Checked with a small test. That is why the count check uses `Fatalf`.
