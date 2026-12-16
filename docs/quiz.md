@@ -251,3 +251,15 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 3. `POST /health`: the handler never ran, `mux` answered 405. Why is it logged with `status=405`?
    - [owner] Because `logRequests` is outside and wraps `mux`.
    - [agent] Correct. And `mux` writes the 405 through the `w` it was given, which is our recorder, so the status is recorded the same way.
+
+## 2026-12-16 — Go basics, lesson 7: slices and loops
+
+1. `s := []int{1, 2, 3}; t := s[:2]; t[0] = 100; fmt.Println(s, t)`: what is printed?
+   - [owner] Both change: slicing is a window, not a copy.
+   - [agent] Correct. Exact output: `[100 2 3] [100 2]`.
+2. Why `starts = append(starts, h)` and not a bare `append` like Python's `list.append`? What would `HourStarts(8, 11)` return without the assignment?
+   - [owner] `append` probably does not change what it is given, so we must assign.
+   - [agent] Half right. `append` can write into the shared array; what it cannot change is the caller's variable: it gets a copy of `{ptr, len, cap}`, so the new `len` (and new `ptr` after a move) exist only in its return value. Starting from a nil slice (`cap` 0) every `append` would allocate and drop a new array, `starts` would stay nil, the result would be `[]`. Go refuses to compile an unused `append` result.
+3. A slice is passed to `Shift` by value. Why does `hours[n] = h` change the caller's slice, when in lesson 4 changing a struct passed by value did not?
+   - [owner] Because the data sits in memory and we change it there.
+   - [agent] Correct in essence. The copied header holds a pointer to the array, so both copies write to the same data; a struct is copied whole with its data. A slice behaves like a struct with a pointer inside (like `*Court` in lesson 4).

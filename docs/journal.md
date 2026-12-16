@@ -202,3 +202,17 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 
 - [agent] Codex review, 4 findings, all real and fixed: (1) lesson 2 tests accepted any error for `"abc"`, so replacing the `Atoi` error passed → `ParseHours("abc")` and `PriceFromText("abc")` must return a `*strconv.NumError` (`errors.As`); (2) lesson 6 `TestCounter` passed with one shared, reset count → first counter must return 4 after a second one is made; (3) README did not say the files now hold finished solutions with the original TODO prompts → note added; (4) README called Python "pass by reference" → reworded (names share one object; Go copies values, a pointer makes sharing explicit).
 - [agent] Verified: owner's solutions still pass; each broken variant (generic error for `"abc"`, shared counter) now fails its test; `go vet`, `golangci-lint` green. Tests were strengthened, not weakened.
+
+## 2026-12-16 — Stage 1 plan and task 1-1 brief (issue #15)
+
+- [agent] Stage 1 split into 1-1 free slots as a pure function, 1-2 DB connection, 1-3 migrations, 1-4 query layer + tests on real PostgreSQL, 1-5 `GET /clubs/{id}/slots`. [owner] Accepted the order.
+- [agent → owner] Bookings do not exist until stage 2 (their model is a stage 2 brief), so in stage 1 busy intervals are an input parameter, no bookings table. [owner] Yes.
+- [agent] Options for cutting a day into slots: A fixed grid from opening, back to back; B start every 30 min; C as B with length chosen by the client. Recommended A.
+- [owner] Chose A. Why: in the owner's real club slots are fixed one-hour blocks and cannot be chosen otherwise; other clubs use 90 min because an hour is often too short for a full game. So slot length (60/90) is a club setting.
+
+## 2026-12-16 — Go basics, lesson 7: slices and loops (issue #15)
+
+- [owner] Question before the lesson: doesn't a slice need its length at creation? [agent] That is an array (`[3]int`, length in the type); a slice is `{ptr, len, cap}` over an array, `append` grows it and moves to a new array when `cap` runs out, so `s = append(s, x)`.
+- [owner] Question: how does a slice from index 2 to 4 of a 5-element array look? [agent] `a[low:high]` as in Python (half-open, no negative indexes or step), but it shares memory instead of copying; shown with `go run`: writing through the slice changes the array, `append` within `cap` overwrites the array's next element, past `cap` it moves and the link breaks; `slices.Clone` for a real copy.
+- [agent] Exercise `learn/07_slices/`: `Total`, `HourStarts`, `FreeHours` (simplified "schedule minus bookings"), planted bug in `Shift` (`range` value is a copy; caught by `ineffassign`). Test checked against a private reference solution.
+- [owner] Wrote all four by hand; fixed `Shift` by writing back through `hours[n]`. Test (`-race`), `go vet`, `golangci-lint` green. [agent] Style notes only: `sum += p`, a flag name that says what it means (`taken`), `break` once found, `hours[i] += delta` without the copy.
