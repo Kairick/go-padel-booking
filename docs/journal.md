@@ -241,3 +241,11 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
   5. DST test used `Errorf` on the count, then `got[0]` would panic and abort the package — exactly quiz question 3 of this task, written by the agent. → `Fatalf`.
 - [agent] `make vet test lint` green, 50 000 property checks green.
 - [agent] Mistake: rapid's failure files (`testdata/rapid/*.fail`, left from the agent's mutation checks) were committed with `git add -A`; found by [owner]. Removed, `testdata/rapid/` added to `.gitignore`.
+
+## 2026-12-16 — Task 1-2: PostgreSQL pool and `/ready` (issue #17)
+
+- [agent] Brief: connection pool ↔ SQLAlchemy `engine`, one per process, passed down like `logger`; `context.Context` from scratch (timeout via `WithTimeout` + `defer cancel()`, `r.Context()` cancelled when the client leaves; ↔ `asyncio.timeout`); `/health` (process alive, no DB) vs `/ready` (DB answers, 503 otherwise).
+- [owner] Choices: (1) `pgx` directly, not `database/sql` or `lib/pq` — "simpler and convenient, fits our needs"; (2) start without the DB, `/ready` 503 until it is back — "explicit, no accidental restarts"; (3) `DATABASE_URL` required, no default — "see the problem explicitly".
+- [agent] `pgxpool.New` in `run` (parses the URL; malformed → exit 1; connections open on demand), startup ping only logs; `httpapi.Pinger` interface (`*pgxpool.Pool` satisfies it), `GET /ready` with a 2 s timeout, shared `writeStatus` for `/health` and `/ready`; `DATABASE_URL` in `config`, `Makefile` (`?=`, overridable) and `compose.yaml` (host `db`).
+- [agent] Tests: `/ready` with a fake pinger (200 / 503, ping context has a deadline ≤ 2 s), `/health` never pings, missing `DATABASE_URL` is an error. Mutation check: removing the timeout or the required check fails a test.
+- [agent] Real scenario: `make up` → `/ready` 200; `docker compose stop db` → `/ready` 503, `/health` 200; `start db` → `/ready` 200, api restart count 0. Without a DB at start: warning, `/ready` 503, `/health` 200. No `DATABASE_URL` → `DATABASE_URL: required, not set`, exit 1. Malformed URL → exit 1, pgx masks the password (`padel:xxxxx@`). Password never in logs.

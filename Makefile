@@ -1,5 +1,9 @@
 .PHONY: build vet test lint run up down
 
+# Local database from compose.yaml (local-only password). Override:
+# env DATABASE_URL=... make run
+DATABASE_URL ?= postgres://padel:padel@localhost:5432/padel?sslmode=disable
+
 build:
 	go build -o bin/api ./cmd/api
 
@@ -13,7 +17,7 @@ lint:
 	golangci-lint run
 
 run:
-	go run ./cmd/api
+	DATABASE_URL='$(DATABASE_URL)' go run ./cmd/api
 
 up:
 	docker compose up --build -d

@@ -7,7 +7,9 @@ import (
 	"testing"
 )
 
-var vars = []string{"PORT", "LOG_LEVEL", "LOG_FORMAT"}
+var vars = []string{"PORT", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL"}
+
+const dbURL = "postgres://u:p@localhost:5432/db"
 
 // unsetAll removes the config variables for this test; t.Setenv restores them afterwards.
 func unsetAll(t *testing.T) {
@@ -28,9 +30,10 @@ func TestLoad(t *testing.T) {
 		wantErr string // substring of the error; empty = no error
 	}{
 		{name: "defaults", env: nil,
-			want: Config{Port: 8080, LogLevel: slog.LevelInfo, LogFormat: "text"}},
+			want: Config{Port: 8080, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL}},
 		{name: "all set", env: map[string]string{"PORT": "9090", "LOG_LEVEL": "DEBUG", "LOG_FORMAT": "json"},
-			want: Config{Port: 9090, LogLevel: slog.LevelDebug, LogFormat: "json"}},
+			want: Config{Port: 9090, LogLevel: slog.LevelDebug, LogFormat: "json", DatabaseURL: dbURL}},
+		{name: "database url missing", env: map[string]string{"DATABASE_URL": ""}, wantErr: "DATABASE_URL"},
 		{name: "port not a number", env: map[string]string{"PORT": "abc"}, wantErr: "PORT"},
 		{name: "port empty", env: map[string]string{"PORT": ""}, wantErr: "PORT"},
 		{name: "port out of range", env: map[string]string{"PORT": "70000"}, wantErr: "PORT"},
@@ -42,6 +45,7 @@ func TestLoad(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			unsetAll(t)
+			t.Setenv("DATABASE_URL", dbURL) // required; a case can override it
 			for k, v := range tt.env {
 				t.Setenv(k, v)
 			}

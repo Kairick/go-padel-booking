@@ -18,7 +18,7 @@ func TestHealth(t *testing.T) {
 		{"POST is not allowed", http.MethodPost, http.StatusMethodNotAllowed},
 	}
 
-	router := NewRouter(slog.New(slog.DiscardHandler))
+	router := NewRouter(slog.New(slog.DiscardHandler), &fakePinger{})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(tt.method, "/health", nil)

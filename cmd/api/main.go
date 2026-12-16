@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
@@ -9,6 +10,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Kairick/go-padel-booking/internal/config"
 	"github.com/Kairick/go-padel-booking/internal/httpapi"
@@ -32,9 +35,18 @@ func main() {
 }
 
 func run(cfg config.Config, logger *slog.Logger) error {
+	// One pool for the whole process, shared by all requests. New only parses
+	// the URL (a malformed one stops startup here); connections open on demand.
+	pool, err := pgxpool.New(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	defer pool.Close()
+	checkDatabase(pool, logger)
+
 	srv := &http.Server{
 		Addr:    ":" + strconv.Itoa(cfg.Port),
-		Handler: httpapi.NewRouter(logger),
+		Handler: httpapi.NewRouter(logger, pool),
 		// Without it a client can hold a connection open by sending headers slowly (Slowloris).
 		ReadHeaderTimeout: 5 * time.Second,
 		// Closes idle keep-alive connections; with it and ReadTimeout both zero they live forever.
@@ -47,6 +59,19 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 	logger.Info("listening", "addr", ln.Addr().String())
 	return srv.Serve(ln)
+}
+
+// checkDatabase logs whether the database answers at startup. Not fatal by
+// design (owner's choice): the service starts anyway and /ready reports 503
+// until the database is back; the pool reconnects by itself.
+func checkDatabase(pool *pgxpool.Pool, logger *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := pool.Ping(ctx); err != nil {
+		logger.Warn("database not reachable at start, /ready will report 503", "err", err)
+		return
+	}
+	logger.Info("database reachable")
 }
 
 // newLogger builds a text (for people) or JSON (for machines) logger to stdout.

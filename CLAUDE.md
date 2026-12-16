@@ -72,7 +72,8 @@ Local (Makefile):
 - `make vet` — `go vet ./...`
 - `make test` — `go test -race ./...`
 - `make lint` — `golangci-lint run`
-- `make run` — server on `:8080`, check with `curl -i localhost:8080/health`
+- `make run` — server on `:8080` with the local `DATABASE_URL`; check `curl -i localhost:8080/health` (process alive)
+  and `/ready` (DB answers: 200, else 503)
 - `make up` — `docker compose up --build -d`: `api` (image from `Dockerfile`) + `db` (PostgreSQL 19,
   user/password/db `padel`, local only), both bound to `127.0.0.1` (8080, 5432). Logs: `docker compose logs api`;
   psql: `docker compose exec db psql -U padel -d padel`
@@ -82,7 +83,9 @@ CI (`.github/workflows/ci.yml`) writes the same commands directly, by owner's ch
 keep the two in sync when changing either. CI also builds the Docker image (`docker` job).
 
 Env vars (`internal/config`): `PORT` (8080), `LOG_LEVEL` (info: debug/info/warn/error),
-`LOG_FORMAT` (text: text/json). Invalid value → error and exit code 1. In fish: `env PORT=9090 make run`.
+`LOG_FORMAT` (text: text/json), `DATABASE_URL` (required, no default; holds a password, never log it).
+Invalid or missing value → error and exit code 1. In fish: `env PORT=9090 make run`.
+DB down at start is not fatal: the service starts, `/ready` is 503 until the DB answers (journal 1-2).
 
 ## Stack
 
@@ -92,6 +95,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
   local PostgreSQL 19 via compose, password in `compose.yaml` (local only). See journal 0c-6.
 - Local Kubernetes: kind 0.33.0 (node k8s 1.37.0); kubectl 1.37.4 from brew
   (`/usr/local/bin/kubectl` symlink replaced — OrbStack updates may restore its own 1.33)
+- PostgreSQL driver: `pgx` v5, one `pgxpool.Pool` per process (journal 2026-12-16, 1-2)
+- Property-based tests: `pgregory.net/rapid` (journal 2026-12-16, 1-1)
 - IaC: Terraform 1.17.3 (hashicorp tap)
 - AWS: CLI 2.43.7; local AWS Emulator built from `deploy/aws-emulator/Dockerfile`, HTTPS :9297,
   in-memory. Load `deploy/aws-emulator/env.fish` only in a separate shell, never the main one.
