@@ -66,7 +66,9 @@ func Load() (Config, error) {
 
 	// Required, no default: a forgotten variable must not quietly point at localhost.
 	cfg.DatabaseURL = os.Getenv("DATABASE_URL")
-	if cfg.DatabaseURL == "" {
+	// Whitespace only counts as missing: pgx would read it as "no options" and
+	// fall back to PG* variables or a local socket, i.e. to some other database.
+	if strings.TrimSpace(cfg.DatabaseURL) == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL: required, not set")
 	}
 

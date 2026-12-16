@@ -34,6 +34,7 @@ func TestLoad(t *testing.T) {
 		{name: "all set", env: map[string]string{"PORT": "9090", "LOG_LEVEL": "DEBUG", "LOG_FORMAT": "json"},
 			want: Config{Port: 9090, LogLevel: slog.LevelDebug, LogFormat: "json", DatabaseURL: dbURL}},
 		{name: "database url missing", env: map[string]string{"DATABASE_URL": ""}, wantErr: "DATABASE_URL"},
+		{name: "database url only whitespace", env: map[string]string{"DATABASE_URL": " \t "}, wantErr: "DATABASE_URL"},
 		{name: "port not a number", env: map[string]string{"PORT": "abc"}, wantErr: "PORT"},
 		{name: "port empty", env: map[string]string{"PORT": ""}, wantErr: "PORT"},
 		{name: "port out of range", env: map[string]string{"PORT": "70000"}, wantErr: "PORT"},

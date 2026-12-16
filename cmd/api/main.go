@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -35,11 +36,9 @@ func main() {
 }
 
 func run(cfg config.Config, logger *slog.Logger) error {
-	// One pool for the whole process, shared by all requests. New only parses
-	// the URL (a malformed one stops startup here); connections open on demand.
-	pool, err := pgxpool.New(context.Background(), cfg.DatabaseURL)
+	pool, err := openPool(cfg.DatabaseURL)
 	if err != nil {
-		return fmt.Errorf("database: %w", err)
+		return err
 	}
 	defer pool.Close()
 	checkDatabase(pool, logger)
@@ -59,6 +58,18 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 	logger.Info("listening", "addr", ln.Addr().String())
 	return srv.Serve(ln)
+}
+
+// openPool creates the one pool for the whole process, shared by all requests.
+// It only parses the URL (a malformed one stops startup); connections open on
+// demand. pgx's parse error is not passed on: for some typos (e.g. a missing
+// "@host") it quotes the URL with the password in it.
+func openPool(databaseURL string) (*pgxpool.Pool, error) {
+	pool, err := pgxpool.New(context.Background(), databaseURL)
+	if err != nil {
+		return nil, errors.New("database: DATABASE_URL is not a valid PostgreSQL URL (details hidden: they may contain the password)")
+	}
+	return pool, nil
 }
 
 // checkDatabase logs whether the database answers at startup. Not fatal by
