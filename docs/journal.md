@@ -240,3 +240,4 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
   4. The property test used the same `Overlaps` as the code, so a bug there could pass both. → independent `shareTime` (later start before earlier end) in the test; table case "busy interval inside a slot" (09:30–09:45, quiz question 1). Mutation check: `Overlaps` that misses inner bookings now fails the property test.
   5. DST test used `Errorf` on the count, then `got[0]` would panic and abort the package — exactly quiz question 3 of this task, written by the agent. → `Fatalf`.
 - [agent] `make vet test lint` green, 50 000 property checks green.
+- [agent] Mistake: rapid's failure files (`testdata/rapid/*.fail`, left from the agent's mutation checks) were committed with `git add -A`; found by [owner]. Removed, `testdata/rapid/` added to `.gitignore`.
