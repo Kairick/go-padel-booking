@@ -2,7 +2,6 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"log/slog"
 	"net/http"
 )
@@ -17,23 +16,4 @@ func NewRouter(logger *slog.Logger, db Pinger) http.Handler {
 	mux.HandleFunc("GET /ready", ready(logger, db))
 	// Outer to inner: log every request, turn panics into 500, route.
 	return logRequests(logger, recoverPanics(logger, mux))
-}
-
-// health answers "is the process alive?". It never touches the database:
-// restarting the process would not bring a missing database back.
-// The closure gives the handler access to logger.
-func health(logger *slog.Logger) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		writeStatus(w, logger, http.StatusOK, "ok")
-	}
-}
-
-// writeStatus writes {"status": status} as JSON with the given HTTP code.
-func writeStatus(w http.ResponseWriter, logger *slog.Logger, code int, status string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	// Status and headers are already committed (may still be buffered, but can no longer change): on error we can only log it.
-	if err := json.NewEncoder(w).Encode(map[string]string{"status": status}); err != nil {
-		logger.Error("write response", "err", err)
-	}
 }

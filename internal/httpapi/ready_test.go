@@ -67,18 +67,3 @@ func TestReady(t *testing.T) {
 		})
 	}
 }
-
-func TestHealthDoesNotTouchDatabase(t *testing.T) {
-	db := &fakePinger{err: errors.New("down")}
-	router := NewRouter(slog.New(slog.DiscardHandler), db)
-	rec := httptest.NewRecorder()
-
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
-
-	if rec.Code != http.StatusOK {
-		t.Errorf("/health with the database down = %d, want 200", rec.Code)
-	}
-	if db.called {
-		t.Error("/health pinged the database")
-	}
-}
