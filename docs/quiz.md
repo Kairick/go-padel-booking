@@ -299,3 +299,15 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 3. Club 1 has two courts; `delete from clubs where id = 1`. What happens, why no `ON DELETE CASCADE`?
    - [owner] An error: a club with courts cannot be deleted.
    - [agent] Right (foreign key `courts_club_id_fkey`, seen in the real scenario). Why: CASCADE would delete the courts silently, and from stage 2 their bookings too; one wrong `DELETE` would wipe data. Without it the delete must be explicit: courts first, then the club.
+
+## 2026-12-17 — Task 1-4: query layer (`internal/store`)
+
+1. `GetClub(ctx, 999)`, no such club: the error text is `club 999: not found`. Why does `errors.Is(err, store.ErrNotFound)` still return true?
+   - [owner] With `%w` we put the error itself in, not its text.
+   - [agent] Right. The new error keeps a link to `ErrNotFound` (↔ `raise … from err`); `errors.Is` walks that chain (`Unwrap`) and compares each link with `ErrNotFound` — the same variable, not the same text. Checked with `go run`: with `%w` `Is` = true, with `%v` the text is identical but `Is` = false and `Unwrap` = nil.
+2. Without the empty-zone check: a Batumi club (UTC+4) with `timezone = ''`, hours 08:00–23:00. At what Batumi time is the first slot?
+   - [owner] UTC.
+   - [agent] Half: the zone becomes UTC, so the first slot is 08:00 UTC = 12:00 in Batumi; the whole grid moves 4 hours later (last slot 22:00–23:00 UTC = 02:00–03:00 at night), with no error anywhere.
+3. Everything in `TestMain` with `defer` and `os.Exit(m.Run())` at the end: what does not run, what is left after the tests?
+   - [owner] There are two defers here, not sure how that works.
+   - [agent] Explained: defers run when the function that registered them returns, last registered first (stack). `os.Exit` ends the process at once, the function never returns, so no defer runs. Checked with `go run`: normal return prints `close pool`, then `terminate container`; with `os.Exit` neither. Left behind: the PostgreSQL container (the closed pool does not matter, the OS closes sockets of a dead process). In practice testcontainers' Ryuk container removes it ~10 s after the test process disconnects; that is a safety net, not a reason to skip our cleanup. Hence `os.Exit(setup(m))`: `setup` returns, its defers run, then `os.Exit`.
