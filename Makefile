@@ -1,4 +1,4 @@
-.PHONY: build vet test lint run up down
+.PHONY: build vet test lint run up down migrate migrate-down
 
 # make run uses the local database from compose.yaml (local-only password).
 # Override from the environment: env DATABASE_URL=... make run
@@ -26,3 +26,11 @@ up:
 
 down:
 	docker compose down
+
+# Migrations live in migrations/ as NNNNNN_name.up.sql + NNNNNN_name.down.sql.
+migrate:
+	docker compose run --rm migrate up
+
+# One step back; `down` without a number would roll back everything.
+migrate-down:
+	docker compose run --rm migrate down 1

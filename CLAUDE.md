@@ -78,6 +78,9 @@ Local (Makefile):
   user/password/db `padel`, local only), both bound to `127.0.0.1` (8080, 5432). Logs: `docker compose logs api`;
   psql: `docker compose exec db psql -U padel -d padel`
 - `make down` — `docker compose down`; DB data stays in the `db-data` volume (`docker compose down -v` deletes it)
+- `make migrate` — apply new migrations from `migrations/` (golang-migrate image, compose service `migrate`,
+  profile `tools`, so `make up` does not start it; starts `db` if needed). `make migrate-down` — roll back one.
+  Other commands: `docker compose run --rm migrate version` / `force N` (after a failed, "dirty" migration)
 
 CI (`.github/workflows/ci.yml`) writes the same commands directly, by owner's choice (journal 0c-3):
 keep the two in sync when changing either. CI also builds the Docker image (`docker` job).
@@ -97,6 +100,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
   (`/usr/local/bin/kubectl` symlink replaced — OrbStack updates may restore its own 1.33)
 - PostgreSQL driver: `pgx` v5, one `pgxpool.Pool` per process (journal 2026-12-16, 1-2)
 - Property-based tests: `pgregory.net/rapid` (journal 2026-12-16, 1-1)
+- Migrations: golang-migrate v4.20.1 as the `migrate/migrate` image in compose; plain SQL, up + down file,
+  explicit `BEGIN`/`COMMIT` (journal 2026-12-17, 1-3)
 - IaC: Terraform 1.17.3 (hashicorp tap)
 - AWS: CLI 2.43.7; local AWS Emulator built from `deploy/aws-emulator/Dockerfile`, HTTPS :9297,
   in-memory. Load `deploy/aws-emulator/env.fish` only in a separate shell, never the main one.
