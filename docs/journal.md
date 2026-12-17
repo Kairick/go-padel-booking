@@ -283,3 +283,17 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
   2. Journal and migration comment said the timezone "is checked by the Go code", but nothing reads the column yet; `'Mars/Olympus'` is accepted. → wording fixed: the check (`time.LoadLocation` when loading a club) is part of 1-4.
 - [agent] The migration file was edited instead of adding `000002` (quiz 1-3, question 1): it is not merged and exists nowhere else; the local compose DB was rolled back and migrated again.
 - [agent] Codex found nothing else (compose service, Makefile, CI, CHECKs vs `Schedule` validation including `24:00`).
+
+## 2026-12-17 — Task 1-4 brief: query layer and DB tests (issue #23)
+
+- [agent] Brief: a query layer ↔ a repository over asyncpg / SQLAlchemy Core; `QueryRow(...).Scan(&...)` ↔ `fetchrow`, `pgx.ErrNoRows` ↔ `NoResultFound`. Options for queries: A pgx by hand, B sqlc (generated from SQL, checked against the schema), C ORM. Options for the test DB: a testcontainers-go, b compose DB with `TEST_DATABASE_URL`. Recommended A + a.
+- [owner] Chose A. Why: "I lack exposure to SQL code." Chose a. Why: "that is the right way."
+- [agent] Product question for 1-5: slot response grouped by court, by time (free courts per slot), or flat. [owner] Chose by time, as it fits group booking (stage 3).
+
+## 2026-12-17 — Task 1-4: `internal/store` (issue #23)
+
+- [agent] `Store` over the pool; `GetClub` → `Club` with an `availability.Schedule` (`time` columns via `pgtype.Time`, microseconds since midnight, 24:00 kept), not found → `ErrNotFound` wrapped with `%w`; `ListCourts` ordered by id, empty non-nil list for a club without courts (and for an unknown club: call `GetClub` first).
+- [agent] Time zone check (left from the 1-3 review): `time.LoadLocation` plus rejecting `""` (LoadLocation reads it as UTC) and `"Local"` (the server's own zone). Checked: the distroless image has `/usr/share/zoneinfo`, so this works in the container too (matters for 1-5).
+- [agent] Tests: `TestMain` starts `postgres:19-alpine` once per package (testcontainers-go), applies the real `migrations/` with golang-migrate as a library (same tool as `make migrate`); each test inserts its own rows, no cleanup. Cases: 08:00–23:00, 08:30–22:30, 08:00–24:00 round trip; loaded schedule → `FreeSlots` gives 15 slots from 08:00 +04; unknown id; bad zones; courts order, other club's courts, empty list.
+- [agent] Mutation check: dropping the "" / Local check, a wrong unit (ns instead of µs), the `ErrNoRows` mapping, or the non-nil empty list each fails a test. Dropping `ORDER BY` passed at first: a small table comes back in insert order, and an `UPDATE` of an unindexed value is a HOT update that keeps the row's place in a bitmap scan (seen with `ctid` + `EXPLAIN`). The test now renames a court (indexed column → new row version further in the table), and without `ORDER BY` it fails.
+- [agent] `make vet test lint` green; store tests take ~3 s locally (container start).
