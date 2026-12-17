@@ -29,5 +29,20 @@ services:
       timeout: 3s
       retries: 15
 
+  # Schema migrations (golang-migrate CLI image), run on demand: make migrate / make migrate-down.
+  migrate:
+    image: migrate/migrate:v4.20.1 # pinned: the same version locally and in CI
+    profiles: [tools] # not started by `make up`, only by `docker compose run`
+    volumes:
+      - ./migrations:/migrations:ro
+    # Arguments after `docker compose run --rm migrate` (up, down 1, version) are appended.
+    entrypoint:
+      - migrate
+      - -path=/migrations
+      - -database=postgres://padel:padel@db:5432/padel?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   db-data:

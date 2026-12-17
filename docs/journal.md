@@ -260,3 +260,26 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
   2. `make run` interpolated the URL into the recipe, and make prints a recipe before running it: an overridden URL with a real password would show in the terminal; make would also eat a `$` in it. → the shell applies the default (`$${DATABASE_URL:-...}`), the env value is never printed; tested on make 3.81: default, env with `$`, override with a wrong password (→ 503, password not in the log).
   3. Whitespace-only `DATABASE_URL` passed the required check; pgx reads it as "no options" and falls back to PG* variables or a local socket (reproduced: `user=kairick database=`). → `strings.TrimSpace`; test case.
 - [agent] Housekeeping: a test server from the agent's own check was left listening on :18085 (pkill pattern missed the go-build path); found by checking the ports, killed by PID.
+
+## 2026-12-17 — Task 1-3 brief: migrations (issue #21)
+
+- [agent] Brief: a migration ↔ an Alembic revision (numbered file, version table, `upgrade head`); in Go no ORM models, so no autogenerate: migrations are plain SQL and the DB schema is the source of truth. Options: A goose, B golang-migrate, C Atlas (declarative). Running: 1 separate command, 2 own `cmd/migrate` binary with `embed`, 3 API applies at startup. Recommended A + 1.
+- [owner] Chose golang-migrate. Why: plain SQL in both, the difference is only in how migrations are run.
+- [owner] Asked whether running option 1 forces goose. [agent] No: the link was only in the agent's recipe (`go tool goose`); golang-migrate's CLI needs build tags for the Postgres driver, which `go tool` cannot pass. Options: 1a the `migrate/migrate` image as a compose service, 1b `brew install` (version not pinned, CI installs separately). [owner] Chose 1a. Own binary (2) deferred to stage 7 (Kubernetes Job).
+- [agent] Two corrections to the brief table: both tools take a lock against parallel runs (not a goose advantage); and "golang-migrate leaves half a migration applied" is wrong for PostgreSQL. Checked on a throwaway DB: a file with a good `CREATE TABLE` then a broken one left no table (PostgreSQL runs a multi-statement query as one implicit transaction), but the version stays "dirty" and the next `up` refuses until `force`. Explicit `BEGIN`/`COMMIT` kept anyway, so the file says it and does not rely on that protocol detail.
+- [owner] Schema: same opening hours every day; ids `bigint generated always as identity`.
+
+## 2026-12-17 — Task 1-3: migrations (issue #21)
+
+- [agent] `migrations/000001_create_clubs_courts`: `clubs` (name, timezone, opens_at, closes_at as `time`), `courts` (club_id → clubs, name). CHECKs mirror `availability.Schedule`: closing after opening, whole minutes, whole hours between them (opening on the half hour allowed, `24:00` allowed as in Go). Timezone is not checked by the DB; the Go code must check it with `time.LoadLocation` when it loads a club (1-4) — nothing reads the column yet.
+- [agent] Decisions not in the brief: names with at least one non-whitespace character; `UNIQUE (club_id, name)` for courts, which is also the index for "courts of a club" (PostgreSQL does not index foreign keys by itself); no `ON DELETE CASCADE`, so deleting a club with courts fails instead of silently deleting them (and later their bookings).
+- [agent] compose service `migrate` (`migrate/migrate:v4.20.1`, profile `tools`, `migrations/` mounted read-only), `make migrate` / `make migrate-down` (one step; bare `down` would roll back everything). CI job `migrations`: up, up again, down all, up. `migrations/` added to `.dockerignore` (the api image does not need it).
+- [agent] Real scenario on the compose DB: up → tables created, version 1; second up → `no change`; valid clubs (08:00–23:00, 08:30–22:30, 08:00–24:00) inserted; rejected by the DB: closing before opening, 08:00–22:30, 08:00:30, blank name, explicit id, duplicate court name, court of a missing club, deleting a club with courts; `make migrate-down` → only `schema_migrations` left; up, `down -all`, up work. `make up` does not start `migrate`, `/ready` 200. `make vet test lint` green.
+
+## 2026-12-17 — Task 1-3: Codex review of PR #22
+
+- [agent] Codex review, 2 low findings, both reproduced on the old migration and real:
+  1. `CHECK (btrim(name) <> '')` let a tab-only name in: one-argument `btrim` strips only spaces. → `CHECK (name ~ '\S')` (at least one non-whitespace character); tab, newline, empty and spaces-only names now rejected, `'Batumi Padel'` and Cyrillic names accepted, for clubs and courts.
+  2. Journal and migration comment said the timezone "is checked by the Go code", but nothing reads the column yet; `'Mars/Olympus'` is accepted. → wording fixed: the check (`time.LoadLocation` when loading a club) is part of 1-4.
+- [agent] The migration file was edited instead of adding `000002` (quiz 1-3, question 1): it is not merged and exists nowhere else; the local compose DB was rolled back and migrated again.
+- [agent] Codex found nothing else (compose service, Makefile, CI, CHECKs vs `Schedule` validation including `24:00`).

@@ -287,3 +287,15 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 3. `NewRouter` takes a `Pinger`; why does `NewRouter(logger, pool)` with a `*pgxpool.Pool` compile, and what does it give tests?
    - [owner] It implements the protocol; tests can swap in a test object without touching the real DB.
    - [agent] Correct: interfaces are satisfied implicitly (↔ `Protocol`), `*pgxpool.Pool` has `Ping(ctx context.Context) error`; checked at compile time. Tests use `fakePinger` and check 503 without stopping a real DB.
+
+## 2026-12-17 — Task 1-3: migrations (golang-migrate)
+
+1. Migration `000001` is applied; someone adds a column to `000001_…up.sql` and runs `make migrate`. Output, does the column appear, how should it be done?
+   - [owner] Probably not applied, cannot say why; then again, if there are no later migrations, why not.
+   - [agent] Not applied. Checked on a throwaway DB: output `no change`, no column, `schema_migrations` = `1|f`. The tool stores only the number of the last applied migration, not the file contents (no checksum), and applies files with a bigger number; "the last one" does not matter. Fresh DBs (CI, a colleague, production) would get the column and existing ones would not: schemas drift silently. Right way: new `000002_add_club_phone` (up `ALTER TABLE … ADD COLUMN`, down `DROP COLUMN`). Editing an applied migration is fine only if it exists nowhere else (`make migrate-down`, edit, `make migrate`). Same in Alembic: it stores the revision id, not the code.
+2. `000002`: first statement fine, second has a typo. DB state after `make migrate`, what does the next `make migrate` say?
+   - [owner] An error; `force` will be needed.
+   - [agent] Right, missing the state: the whole file is rolled back (nothing from the first statement stays), `000001` is untouched, `schema_migrations` = `2|t` (dirty). The next run: `Dirty database version 2. Fix and force version.` Fix: correct the file, `force 1` (the version whose schema is really there), `make migrate` again. `force 2` would be wrong: it would mark the broken migration as applied.
+3. Club 1 has two courts; `delete from clubs where id = 1`. What happens, why no `ON DELETE CASCADE`?
+   - [owner] An error: a club with courts cannot be deleted.
+   - [agent] Right (foreign key `courts_club_id_fkey`, seen in the real scenario). Why: CASCADE would delete the courts silently, and from stage 2 their bookings too; one wrong `DELETE` would wipe data. Without it the delete must be explicit: courts first, then the club.

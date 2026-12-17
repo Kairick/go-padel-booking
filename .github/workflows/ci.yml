@@ -50,3 +50,21 @@ jobs:
         run: docker compose config --quiet
       - name: Build image
         run: docker build -t go-padel-booking-api .
+
+  migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Start PostgreSQL
+        run: docker compose up -d --wait db
+      # Same as `make migrate`; down and up again check that every down file works.
+      - name: Up
+        run: docker compose run --rm migrate up
+      - name: Up again (nothing to do)
+        run: docker compose run --rm migrate up
+      - name: Down all
+        run: docker compose run --rm migrate down -all
+      - name: Up after down
+        run: docker compose run --rm migrate up

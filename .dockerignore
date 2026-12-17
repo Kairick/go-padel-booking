@@ -4,6 +4,7 @@
 bin
 docs
 deploy
+migrations
 .env
 .env.*
 *.md
