@@ -6,8 +6,10 @@ BEGIN;
 
 CREATE TABLE clubs (
     id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    name      text NOT NULL CHECK (btrim(name) <> ''),
-    -- IANA name, e.g. 'Asia/Tbilisi'. Checked by the Go code (time.LoadLocation), not here.
+    -- At least one non-whitespace character (one-argument btrim strips only spaces, not tabs).
+    name      text NOT NULL CHECK (name ~ '\S'),
+    -- IANA name, e.g. 'Asia/Tbilisi'. Not checked here: the Go code must check it with
+    -- time.LoadLocation when it loads a club (task 1-4); nothing reads this column yet.
     timezone  text NOT NULL,
     -- Wall-clock opening hours, the same every day (owner's choice, 1-3 brief).
     -- Mirror availability.Schedule validation: same day, whole minutes,
@@ -25,7 +27,7 @@ CREATE TABLE courts (
     -- No ON DELETE CASCADE: deleting a club must not silently delete its courts
     -- (and, from stage 2, their bookings).
     club_id bigint NOT NULL REFERENCES clubs (id),
-    name    text NOT NULL CHECK (btrim(name) <> ''),
+    name    text NOT NULL CHECK (name ~ '\S'),
     -- Also the index for "courts of a club": PostgreSQL does not index foreign keys by itself.
     CONSTRAINT courts_club_name_unique UNIQUE (club_id, name)
 );

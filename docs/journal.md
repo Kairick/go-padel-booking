@@ -271,7 +271,15 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 
 ## 2026-12-17 — Task 1-3: migrations (issue #21)
 
-- [agent] `migrations/000001_create_clubs_courts`: `clubs` (name, timezone, opens_at, closes_at as `time`), `courts` (club_id → clubs, name). CHECKs mirror `availability.Schedule`: closing after opening, whole minutes, whole hours between them (opening on the half hour allowed, `24:00` allowed as in Go). Timezone is checked by Go, not by the DB.
-- [agent] Decisions not in the brief: non-blank names; `UNIQUE (club_id, name)` for courts, which is also the index for "courts of a club" (PostgreSQL does not index foreign keys by itself); no `ON DELETE CASCADE`, so deleting a club with courts fails instead of silently deleting them (and later their bookings).
+- [agent] `migrations/000001_create_clubs_courts`: `clubs` (name, timezone, opens_at, closes_at as `time`), `courts` (club_id → clubs, name). CHECKs mirror `availability.Schedule`: closing after opening, whole minutes, whole hours between them (opening on the half hour allowed, `24:00` allowed as in Go). Timezone is not checked by the DB; the Go code must check it with `time.LoadLocation` when it loads a club (1-4) — nothing reads the column yet.
+- [agent] Decisions not in the brief: names with at least one non-whitespace character; `UNIQUE (club_id, name)` for courts, which is also the index for "courts of a club" (PostgreSQL does not index foreign keys by itself); no `ON DELETE CASCADE`, so deleting a club with courts fails instead of silently deleting them (and later their bookings).
 - [agent] compose service `migrate` (`migrate/migrate:v4.20.1`, profile `tools`, `migrations/` mounted read-only), `make migrate` / `make migrate-down` (one step; bare `down` would roll back everything). CI job `migrations`: up, up again, down all, up. `migrations/` added to `.dockerignore` (the api image does not need it).
 - [agent] Real scenario on the compose DB: up → tables created, version 1; second up → `no change`; valid clubs (08:00–23:00, 08:30–22:30, 08:00–24:00) inserted; rejected by the DB: closing before opening, 08:00–22:30, 08:00:30, blank name, explicit id, duplicate court name, court of a missing club, deleting a club with courts; `make migrate-down` → only `schema_migrations` left; up, `down -all`, up work. `make up` does not start `migrate`, `/ready` 200. `make vet test lint` green.
+
+## 2026-12-17 — Task 1-3: Codex review of PR #22
+
+- [agent] Codex review, 2 low findings, both reproduced on the old migration and real:
+  1. `CHECK (btrim(name) <> '')` let a tab-only name in: one-argument `btrim` strips only spaces. → `CHECK (name ~ '\S')` (at least one non-whitespace character); tab, newline, empty and spaces-only names now rejected, `'Batumi Padel'` and Cyrillic names accepted, for clubs and courts.
+  2. Journal and migration comment said the timezone "is checked by the Go code", but nothing reads the column yet; `'Mars/Olympus'` is accepted. → wording fixed: the check (`time.LoadLocation` when loading a club) is part of 1-4.
+- [agent] The migration file was edited instead of adding `000002` (quiz 1-3, question 1): it is not merged and exists nowhere else; the local compose DB was rolled back and migrated again.
+- [agent] Codex found nothing else (compose service, Makefile, CI, CHECKs vs `Schedule` validation including `24:00`).
