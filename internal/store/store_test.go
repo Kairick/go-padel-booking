@@ -29,7 +29,10 @@ func TestMain(m *testing.M) {
 }
 
 func setup(m *testing.M) int {
-	ctx := context.Background()
+	// go test -timeout starts counting only in m.Run, so the setup has its own
+	// deadline: a stalled image pull must not hang the run. (mig.Up takes no context.)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
 	ctr, err := postgres.Run(ctx, "postgres:19-alpine", // same image as compose.yaml
 		postgres.WithDatabase("padel"), postgres.WithUsername("padel"), postgres.WithPassword("padel"),
 		postgres.BasicWaitStrategies())
@@ -54,6 +57,12 @@ func setup(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, "migrate:", err)
 		return 1
 	}
+	defer func() {
+		// Close the migrator's own connection; the tests use a separate pool.
+		if srcErr, dbErr := mig.Close(); srcErr != nil || dbErr != nil {
+			fmt.Fprintln(os.Stderr, "close migrate:", srcErr, dbErr)
+		}
+	}()
 	if err := mig.Up(); err != nil {
 		fmt.Fprintln(os.Stderr, "migrate up:", err)
 		return 1
@@ -141,7 +150,7 @@ func TestGetClubNotFound(t *testing.T) {
 }
 
 func TestGetClubBadTimeZone(t *testing.T) {
-	for _, tz := range []string{"Mars/Olympus", "", "Local"} {
+	for _, tz := range []string{"Mars/Olympus", "", "Local", "UTC", "posixrules", "EST5EDT", "Etc/GMT+4"} {
 		id := insertClub(t, "Bad zone", tz, "08:00", "22:00")
 		_, err := testStore.GetClub(context.Background(), id)
 		if err == nil || errors.Is(err, ErrNotFound) {
@@ -153,12 +162,15 @@ func TestGetClubBadTimeZone(t *testing.T) {
 func TestListCourts(t *testing.T) {
 	club := insertClub(t, "Two courts", "Asia/Tbilisi", "08:00", "22:00")
 	other := insertClub(t, "Other", "Asia/Tbilisi", "08:00", "22:00")
-	c2 := insertCourt(t, club, "Court Two") // created first, renamed below
+	// Creation (id) order differs from name order both ways (1,2,3 and 3,2,1),
+	// so sorting by name in either direction fails the test.
+	c2 := insertCourt(t, club, "Court Two") // renamed to "Court 2" below
+	c3 := insertCourt(t, club, "Court 3")
 	c1 := insertCourt(t, club, "Court 1")
 	insertCourt(t, other, "Court 1")
-	// Without ORDER BY, PostgreSQL returns rows in storage order, which is not
-	// creation order: an UPDATE writes a new row version further in the table.
-	// (The name is indexed, so the new version is not hidden behind the old one's place.)
+	// Without ORDER BY there is no guaranteed order. A small table usually comes
+	// back in insert order; renaming (an indexed column) writes a new row version
+	// further in the table, so today's plan returns c2 last without ORDER BY.
 	if _, err := testStore.pool.Exec(context.Background(),
 		`UPDATE courts SET name = 'Court 2' WHERE id = $1`, c2); err != nil {
 		t.Fatal(err)
@@ -168,7 +180,7 @@ func TestListCourts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Court{{c2, club, "Court 2"}, {c1, club, "Court 1"}}
+	want := []Court{{c2, club, "Court 2"}, {c3, club, "Court 3"}, {c1, club, "Court 1"}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("got %v, want %v", got, want)
 	}

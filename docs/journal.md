@@ -297,3 +297,11 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Tests: `TestMain` starts `postgres:19-alpine` once per package (testcontainers-go), applies the real `migrations/` with golang-migrate as a library (same tool as `make migrate`); each test inserts its own rows, no cleanup. Cases: 08:00–23:00, 08:30–22:30, 08:00–24:00 round trip; loaded schedule → `FreeSlots` gives 15 slots from 08:00 +04; unknown id; bad zones; courts order, other club's courts, empty list.
 - [agent] Mutation check: dropping the "" / Local check, a wrong unit (ns instead of µs), the `ErrNoRows` mapping, or the non-nil empty list each fails a test. Dropping `ORDER BY` passed at first: a small table comes back in insert order, and an `UPDATE` of an unindexed value is a HOT update that keeps the row's place in a bitmap scan (seen with `ctid` + `EXPLAIN`). The test now renames a court (indexed column → new row version further in the table), and without `ORDER BY` it fails.
 - [agent] `make vet test lint` green; store tests take ~3 s locally (container start).
+
+## 2026-12-17 — Task 1-4: Codex review of PR #24
+
+- [agent] Codex review, 4 low findings, all real; the first two reproduced before fixing:
+  1. `time.LoadLocation` accepts any zone file on the host, not only places: `posixrules` and `EST5EDT` gave UTC−5, `Etc/GMT+4` is UTC−4 (inverted sign), `UTC` and `Factory` load too. → the check is now one rule instead of two special cases: an IANA `Area/Location` name (contains `/`, not `Etc/`); covers `""` and `Local` as well. Test cases added; the old check fails them.
+  2. The courts test also passed with `ORDER BY name DESC` (two courts: id order matched one of the name orders), and its comment promised "storage order" without `ORDER BY`, which PostgreSQL does not guarantee. → three courts whose id order differs from name order both ways; comment says "no guaranteed order". Mutation check: no `ORDER BY`, `ORDER BY name`, `ORDER BY name DESC` each fail.
+  3. The golang-migrate migrator was never closed, its connection stayed open for the whole test run. → `defer mig.Close()`.
+  4. `go test -timeout` starts counting only inside `m.Run`, so a stalled container start could hang the run. → setup context with a 3-minute deadline. Limit: `mig.Up` takes no context, a DB that stops answering during migrations is not covered.

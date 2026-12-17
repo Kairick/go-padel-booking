@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -72,11 +73,14 @@ func (s *Store) GetClub(ctx context.Context, id int64) (Club, error) {
 }
 
 // loadLocation checks the club's time zone; the database does not.
-// LoadLocation alone is not enough: it reads "" as UTC and "Local" as the
-// server's own zone, so a club would silently follow the machine it runs on.
+// A club is a place, so its zone must be an IANA "Area/Location" name such as
+// "Asia/Tbilisi". LoadLocation alone accepts more, all without an error:
+// "" (UTC), "Local" (the server's own zone), and any zone file on the host,
+// e.g. "posixrules" or "EST5EDT" (UTC−5), and "Etc/GMT+4", which is UTC−4:
+// the sign in Etc/ names is inverted.
 func loadLocation(name string) (*time.Location, error) {
-	if name == "" || name == "Local" {
-		return nil, fmt.Errorf("time zone %q: not an IANA name", name)
+	if !strings.Contains(name, "/") || strings.HasPrefix(name, "Etc/") {
+		return nil, fmt.Errorf("time zone %q: want an IANA Area/Location name like Asia/Tbilisi", name)
 	}
 	loc, err := time.LoadLocation(name)
 	if err != nil {
