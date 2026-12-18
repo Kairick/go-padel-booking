@@ -48,7 +48,10 @@ type courtJSON struct {
 
 // slots answers GET /clubs/{id}/slots?date=YYYY-MM-DD: the club's free slots
 // on that day (a date in the club's time zone), each with its free courts.
-func slots(logger *slog.Logger, catalog Catalog) http.HandlerFunc {
+// Only dates from today to today + 6 are answered, and only slots that have
+// not started yet are shown. now is the clock: time.Now in main, a fixed time
+// in tests (owner's choice, task 1-5c).
+func slots(logger *slog.Logger, catalog Catalog, now func() time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Path and query values are strings; we check them ourselves (FastAPI would).
 		clubID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -81,6 +84,14 @@ func slots(logger *slog.Logger, catalog Catalog) http.HandlerFunc {
 			internalError(w, logger, "slots: get club", err)
 			return
 		}
+		// One reading of the clock per request: the window and the filter below
+		// must agree on what "now" is. "Today" needs the club's time zone, so
+		// this check comes after the club is loaded.
+		reqNow := now()
+		if err := availability.CheckDate(club.Schedule.Location, date, reqNow); err != nil {
+			writeError(w, logger, http.StatusBadRequest, err.Error())
+			return
+		}
 		courts, err := catalog.ListCourts(ctx, clubID)
 		if err != nil {
 			internalError(w, logger, "slots: list courts", err)
@@ -100,6 +111,7 @@ func slots(logger *slog.Logger, catalog Catalog) http.HandlerFunc {
 			internalError(w, logger, "slots: free courts", err)
 			return
 		}
+		free = availability.NotStarted(free, reqNow)
 
 		// Order comes from the slices (time, then court order); the map is never ranged over.
 		resp := slotsResponse{
