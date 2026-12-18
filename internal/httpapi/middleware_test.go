@@ -29,7 +29,7 @@ func wrap(next http.HandlerFunc) func(*slog.Logger) http.Handler {
 }
 
 func TestLogRequests(t *testing.T) {
-	router := func(l *slog.Logger) http.Handler { return NewRouter(l, &fakePinger{}, nil) }
+	router := func(l *slog.Logger) http.Handler { return NewRouter(l, &fakePinger{}, nil, nil) }
 
 	tests := []struct {
 		name       string

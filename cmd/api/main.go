@@ -46,7 +46,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:    ":" + strconv.Itoa(cfg.Port),
-		Handler: httpapi.NewRouter(logger, pool, store.New(pool)),
+		Handler: httpapi.NewRouter(logger, pool, store.New(pool), time.Now),
 		// Without it a client can hold a connection open by sending headers slowly (Slowloris).
 		ReadHeaderTimeout: 5 * time.Second,
 		// Closes idle keep-alive connections; with it and ReadTimeout both zero they live forever.

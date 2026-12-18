@@ -20,4 +20,4 @@ crash.log
 .DS_Store
 
 # rapid (property-based tests) saves failing cases here; local only
-testdata/rapid/
+**/testdata/rapid/

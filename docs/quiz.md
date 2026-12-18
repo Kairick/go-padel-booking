@@ -337,3 +337,15 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
    - [owner] Did not understand the question or where to look.
    - [agent] The question was unclear: it should have shown the rewritten loop. Sometimes: map iteration order is random by design; 1000 traversals of a 2-court map gave `2 1` 868 times and `1 2` 132 times. The test (expects `[2, 1]`) would be nondeterministic — a flaky test, worse than a failing one. (Corrected after Codex review: the rewritten loop runs once per slot, two slots in the test, so the failure rate is not the 13% of one traversal; no exact rate claimed.) Hence the map is used only for lookups, order comes from slices.
 - [owner] Diff question: what are the quoted strings after the field types (`json:"club_id"`)? [agent] Struct tags: metadata read by `encoding/json` (↔ pydantic `alias`); without a tag the Go name is used (`ClubID`); `json:"-"` hides a field, `omitempty` skips an empty one; lowercase fields are never encoded (unexported, invisible to another package); the compiler does not check tags, `go vet` does. Checked with `go run`.
+
+## 2026-12-18 — Task 1-5c: date window and started slots
+
+1. Server clock in UTC at 2026-12-17 22:00; a Batumi client asks `date=2026-12-17`. What is the answer? (where to look: `window.go`, `now.In(loc)`)
+   - [owner] The date is in the past: in Batumi it is already the 18th.
+   - [agent] Right: 400 `date is in the past`. `now.In(loc)` turns 22:00 UTC into 02:00 on the 18th in Batumi; "today" is the club's date, not the server's. Covered by the `batumiNightUTC` cases in `TestSlots`.
+2. The handler calls `time.Now()` instead of taking `now`. What happens to the test "08:30: the 08:00 slot is in progress, only 09:00 shown" today and in a week? (where to look: `slots.go`, `clock` in `TestSlots`, `cmd/api/main.go`)
+   - [owner] The time would come out differently and the error would probably be different.
+   - [agent] Half: the direction is right, the concrete outcome is missing. The test fixes 08:30 on 2026-12-18 and expects only the 09:00 slot. Today, after 09:00 Batumi time, both slots have started: 200 with `"slots":[]`, body mismatch (before 08:00 it would show both slots — also a fail). In a week 2026-12-18 is in the past: 400 instead of 200. The result depends on when the test runs: a flaky test, then a permanently broken one. Hence the clock is a parameter: `time.Now` in `main`, a fixed time in tests (↔ `freezegun` in Python, but explicit).
+3. Batumi 09:00:00 exactly: is the 09:00–10:00 slot in the answer? At 08:59:59? (where to look: `window.go`, `NotStarted`)
+   - [owner] At 09:00 no, at 08:59 yes.
+   - [agent] Right. `Start.After(now)` is strict: at 09:00:00 start == now, not after, so the slot counts as started and is hidden; at 08:59:59 it is still ahead. Covered by "after the last slot started: empty list" (now = 09:00).
