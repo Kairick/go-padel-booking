@@ -311,3 +311,16 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 3. Everything in `TestMain` with `defer` and `os.Exit(m.Run())` at the end: what does not run, what is left after the tests?
    - [owner] There are two defers here, not sure how that works.
    - [agent] Explained: defers run when the function that registered them returns, last registered first (stack). `os.Exit` ends the process at once, the function never returns, so no defer runs. Checked with `go run`: normal return prints `close pool`, then `terminate container`; with `os.Exit` neither. Left behind: the PostgreSQL container (the closed pool does not matter, the OS closes sockets of a dead process). In practice testcontainers' Ryuk container removes it ~10 s after the test process disconnects; that is a safety net, not a reason to skip our cleanup. Hence `os.Exit(setup(m))`: `setup` returns, its defers run, then `os.Exit`.
+
+## 2026-12-18 — Task 1-5a: free courts per slot (`FreeCourts`)
+
+1. Outdoor court 4 closes at 21:00, the others at 23:00. What does `FreeCourts` give for 21:00–22:00, and what would have to change?
+   - [owner] All clubs share one schedule; is there even a way to set a schedule?
+   - [agent] Half: right that hours exist only per club (`clubs.opens_at`/`closes_at`, no per-court columns, no API — clubs are inserted by SQL), so this cannot be expressed today. But the function would list court 4 at 21:00 and 22:00: the grid is per club (option A's assumption), no error, wrong answer. Fixes: pass court 4 `Busy` 21:00–23:00 (closed hours as busy time, `FreeCourts` unchanged), or per-court hours and option B.
+2. `availability` gets `import ".../internal/store"` to use `store.Court`. What happens, at which step?
+   - [owner] Court is a struct and we use ids; some error, not sure at which step.
+   - [agent] Wrong reason: it is an import cycle (`store` → `availability` → `store`), a compile error at `go build` / `vet` / `test`, before anything runs, whatever the types. Checked: `import cycle not allowed`. In Python a cycle sometimes works and sometimes fails at run time.
+3. One court, busy 08:00–23:00. What does `FreeCourts` return; why does empty vs `nil` matter?
+   - [owner] The court is not returned; nil is turned into an empty list, not None.
+   - [agent] First half right: all 15 slots are fully busy and left out, result is an empty list. Second half reversed: `nil` is not turned into anything, it becomes JSON `null`; that is why the code creates `[]SlotCourts{}`. Checked with `go run`: `len 0, nil false`, `[]` vs `null`.
+- [owner] Diff question: what does `out := []SlotCourts{}` mean — a list of empty objects? Can it be created with data? [agent] Composite literal: type, then elements in braces; `{}` = zero elements, not zero-valued ones. With data: `[]SlotCourts{{Slot: …, CourtIDs: []int64{1, 2}}}`. Compared with `var` (nil), `make(T, 0, n)` (empty, capacity n) and `make(T, n)` (n zero-valued elements — the real "list of empty objects").
