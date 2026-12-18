@@ -92,3 +92,44 @@ func (s Schedule) validate() error {
 	}
 	return nil
 }
+
+// CourtBusy is one court's busy time on the day. Courts are identified by id
+// only: this package cannot use store.Court, because store imports it and Go
+// forbids import cycles.
+type CourtBusy struct {
+	CourtID int64
+	Busy    []Interval
+}
+
+// SlotCourts is a grid slot and the courts that are free for all of it.
+type SlotCourts struct {
+	Slot     Interval
+	CourtIDs []int64
+}
+
+// FreeCourts returns the day's grid slots in time order, each with the ids of
+// the courts free for the whole slot, in the order of courts. Slots where no
+// court is free are left out (owner's choice: the client sees only what can be
+// booked). No slots at all gives an empty, non-nil list.
+//
+// The grid is built once for the club: all courts of a club share its opening
+// hours (option A of the 1-5a brief), so a slot is the same for every court.
+func FreeCourts(s Schedule, date time.Time, courts []CourtBusy) ([]SlotCourts, error) {
+	grid, err := FreeSlots(s, date, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := []SlotCourts{}
+	for _, slot := range grid {
+		var free []int64
+		for _, c := range courts {
+			if !overlapsAny(slot, c.Busy) {
+				free = append(free, c.CourtID)
+			}
+		}
+		if len(free) > 0 {
+			out = append(out, SlotCourts{Slot: slot, CourtIDs: free})
+		}
+	}
+	return out, nil
+}
