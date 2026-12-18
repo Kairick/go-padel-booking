@@ -49,6 +49,19 @@ func TestFreeCourts(t *testing.T) {
 			t.Fatalf("got %v, %v; want an empty non-nil list, no error", got, err)
 		}
 	})
+	t.Run("every court busy all day", func(t *testing.T) {
+		allDay := []CourtBusy{{CourtID: 1, Busy: []Interval{{Start: at(8, 0), End: at(23, 0)}}}}
+		got, err := FreeCourts(hourly, day, allDay)
+		if err != nil || got == nil || len(got) != 0 {
+			t.Fatalf("got %v, %v; want an empty non-nil list, no error", got, err)
+		}
+	})
+	t.Run("court listed twice", func(t *testing.T) {
+		twice := []CourtBusy{{CourtID: 7, Busy: []Interval{{Start: at(8, 0), End: at(9, 0)}}}, {CourtID: 7}}
+		if got, err := FreeCourts(hourly, day, twice); err == nil {
+			t.Fatalf("want an error, got %v", got)
+		}
+	})
 	t.Run("invalid schedule", func(t *testing.T) {
 		bad := Schedule{Location: loc, Open: 8 * time.Hour, Close: 22*time.Hour + 30*time.Minute}
 		if _, err := FreeCourts(bad, day, courts); err == nil {
@@ -57,9 +70,33 @@ func TestFreeCourts(t *testing.T) {
 	})
 }
 
+// TestFreeCourtsFallBack: on the autumn clock change in Prague 02:00–03:00
+// happens twice. Booking the first one must leave the second one free.
+func TestFreeCourtsFallBack(t *testing.T) {
+	loc := prague(t)
+	s := Schedule{Location: loc, Open: 0, Close: 5 * time.Hour} // 6 real hours that day
+	firstTwo := time.Date(2026, 10, 25, 2, 0, 0, 0, time.FixedZone("CEST", 2*60*60))
+	courts := []CourtBusy{{CourtID: 1, Busy: []Interval{{Start: firstTwo, End: firstTwo.Add(time.Hour)}}}, {CourtID: 2}}
+	got, err := FreeCourts(s, time.Date(2026, 10, 25, 0, 0, 0, 0, time.UTC), courts)
+	if err != nil {
+		t.Fatalf("FreeCourts: %v", err)
+	}
+	if len(got) != 6 {
+		t.Fatalf("got %d slots, want 6: %v", len(got), got)
+	}
+	// Slots 2 and 3 both start at 02:00 local, an hour apart in real time.
+	if !got[2].Slot.Start.Equal(firstTwo) || !slices.Equal(got[2].CourtIDs, []int64{2}) {
+		t.Errorf("first 02:00: got %v at %v, want [2] at %v", got[2].CourtIDs, got[2].Slot.Start, firstTwo)
+	}
+	if !got[3].Slot.Start.Equal(firstTwo.Add(time.Hour)) || !slices.Equal(got[3].CourtIDs, []int64{1, 2}) {
+		t.Errorf("second 02:00: got %v at %v, want [1 2]", got[3].CourtIDs, got[3].Slot.Start)
+	}
+}
+
 // TestFreeCourtsProperties checks FreeCourts against FreeSlots run for each
-// court on its own: a court is listed at a slot if and only if that slot is
-// free for it. Prague, so clock-change days are included.
+// court on its own: each slot lists exactly the courts free for it, in input
+// order. Prague, so a clock-change day may be drawn; fixed cases cover them
+// (TestFreeCourtsFallBack, TestFreeSlotsNonexistentHours).
 func TestFreeCourtsProperties(t *testing.T) {
 	loc := prague(t)
 	rapid.Check(t, func(t *rapid.T) {
@@ -74,9 +111,11 @@ func TestFreeCourtsProperties(t *testing.T) {
 		y, m, d := date.Date()
 		midnight := time.Date(y, m, d, 0, 0, 0, 0, loc)
 
+		// Unique ids in shuffled order, so input order differs from id order.
+		ids := rapid.Permutation([]int64{11, 12, 13, 14}).Draw(t, "ids")
 		courts := make([]CourtBusy, rapid.IntRange(0, 4).Draw(t, "courtCount"))
 		for i := range courts {
-			courts[i].CourtID = int64(i + 1)
+			courts[i].CourtID = ids[i]
 			for range rapid.IntRange(0, 4).Draw(t, "busyCount") {
 				start := midnight.Add(time.Duration(rapid.IntRange(-120, 24*60).Draw(t, "busyStartMin")) * time.Minute)
 				length := time.Duration(rapid.IntRange(1, 240).Draw(t, "busyLenMin")) * time.Minute
@@ -101,19 +140,25 @@ func TestFreeCourtsProperties(t *testing.T) {
 				t.Fatalf("slots %v and %v out of order", got[i-1].Slot, sc.Slot)
 			}
 		}
-		// Every grid slot, every court: listed if and only if free on its own.
+		// Every grid slot lists exactly the courts free on their own, in input
+		// order; a slot with none is left out.
 		for _, slot := range grid {
-			idx := slices.IndexFunc(got, func(sc SlotCourts) bool { return sameSlot(sc.Slot, slot) })
+			var want []int64
 			for _, c := range courts {
 				free, err := FreeSlots(s, date, c.Busy)
 				if err != nil {
 					t.Fatalf("FreeSlots for court %d: %v", c.CourtID, err)
 				}
-				wantFree := slices.ContainsFunc(free, func(f Interval) bool { return sameSlot(f, slot) })
-				listed := idx >= 0 && slices.Contains(got[idx].CourtIDs, c.CourtID)
-				if wantFree != listed {
-					t.Fatalf("court %d at %v: free on its own %v, listed %v", c.CourtID, slot, wantFree, listed)
+				if slices.ContainsFunc(free, func(f Interval) bool { return sameSlot(f, slot) }) {
+					want = append(want, c.CourtID)
 				}
+			}
+			idx := slices.IndexFunc(got, func(sc SlotCourts) bool { return sameSlot(sc.Slot, slot) })
+			switch {
+			case len(want) == 0 && idx >= 0:
+				t.Fatalf("slot %v: no court free, but listed with %v", slot, got[idx].CourtIDs)
+			case len(want) > 0 && (idx < 0 || !slices.Equal(got[idx].CourtIDs, want)):
+				t.Fatalf("slot %v: got %v, want courts %v", slot, got, want)
 			}
 		}
 		// Nothing else is listed: every returned slot is a grid slot.

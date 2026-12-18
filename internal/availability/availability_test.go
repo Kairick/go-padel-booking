@@ -173,4 +173,11 @@ func TestFreeSlotsNonexistentHours(t *testing.T) {
 	if _, err := FreeSlots(s, time.Date(2026, 3, 28, 0, 0, 0, 0, time.UTC), nil); err != nil {
 		t.Errorf("the same hours on a normal day: %v", err)
 	}
+
+	// Only the closing time is skipped: 02:30 becomes 03:30 CEST, still two real
+	// hours after 00:30 CET, so the span check alone let a slot run to 03:30.
+	s = Schedule{Location: prague(t), Open: 30 * time.Minute, Close: 2*time.Hour + 30*time.Minute}
+	if got, err := FreeSlots(s, time.Date(2026, 3, 29, 0, 0, 0, 0, time.UTC), nil); err == nil {
+		t.Errorf("want an error when the closing time does not exist that day, got slots %v", got)
+	}
 }
