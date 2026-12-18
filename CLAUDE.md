@@ -70,7 +70,8 @@ Done by hand first; automate a step only when the manual version starts to hurt.
 Local (Makefile):
 - `make build` — binary `bin/api` from `./cmd/api` (CI runs `go build ./...`: compiles all packages, keeps no binary)
 - `make vet` — `go vet ./...`
-- `make test` — `go test -race ./...`
+- `make test` — `go test -race ./...`; needs Docker running: `internal/store` tests start their own PostgreSQL
+  (testcontainers-go) and apply `migrations/` with golang-migrate as a library
 - `make lint` — `golangci-lint run`
 - `make run` — server on `:8080` with the local `DATABASE_URL`; check `curl -i localhost:8080/health` (process alive)
   and `/ready` (DB answers: 200, else 503)
@@ -102,6 +103,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
 - Property-based tests: `pgregory.net/rapid` (journal 2026-12-16, 1-1)
 - Migrations: golang-migrate v4.20.1 as the `migrate/migrate` image in compose; plain SQL, up + down file,
   explicit `BEGIN`/`COMMIT` (journal 2026-12-17, 1-3)
+- Queries: plain SQL through pgx, `Scan` by hand, package `internal/store` (journal 2026-12-17, 1-4)
+- DB tests: testcontainers-go, one PostgreSQL container per test package (`TestMain`) (journal 2026-12-17, 1-4)
 - IaC: Terraform 1.17.3 (hashicorp tap)
 - AWS: CLI 2.43.7; local AWS Emulator built from `deploy/aws-emulator/Dockerfile`, HTTPS :9297,
   in-memory. Load `deploy/aws-emulator/env.fish` only in a separate shell, never the main one.

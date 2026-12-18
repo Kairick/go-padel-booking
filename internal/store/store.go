@@ -1,0 +1,116 @@
+// Package store is the query layer: plain SQL through pgx, Go types out.
+// The rest of the service does not see SQL (task 1-4, issue #23).
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Kairick/go-padel-booking/internal/availability"
+)
+
+// ErrNotFound means the requested row does not exist.
+var ErrNotFound = errors.New("not found")
+
+// Store runs queries on a connection pool. One Store per process, like the pool.
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+// New returns a Store that uses pool.
+func New(pool *pgxpool.Pool) *Store {
+	return &Store{pool: pool}
+}
+
+// Club is a row of the clubs table with its opening hours as a Schedule.
+type Club struct {
+	ID       int64
+	Name     string
+	Schedule availability.Schedule
+}
+
+// Court is a row of the courts table.
+type Court struct {
+	ID     int64
+	ClubID int64
+	Name   string
+}
+
+// GetClub returns the club with the given id, or ErrNotFound.
+func (s *Store) GetClub(ctx context.Context, id int64) (Club, error) {
+	var (
+		c             Club
+		tz            string
+		opens, closes pgtype.Time // time columns: microseconds since midnight, 24:00 included
+	)
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, name, timezone, opens_at, closes_at FROM clubs WHERE id = $1`, id,
+	).Scan(&c.ID, &c.Name, &tz, &opens, &closes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Club{}, fmt.Errorf("club %d: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return Club{}, fmt.Errorf("get club %d: %w", id, err)
+	}
+
+	loc, err := loadLocation(tz)
+	if err != nil {
+		return Club{}, fmt.Errorf("club %d: %w", id, err)
+	}
+	c.Schedule = availability.Schedule{
+		Location: loc,
+		Open:     time.Duration(opens.Microseconds) * time.Microsecond,
+		Close:    time.Duration(closes.Microseconds) * time.Microsecond,
+	}
+	return c, nil
+}
+
+// loadLocation checks the club's time zone; the database does not.
+// A club is a place, so its zone must be an IANA "Area/Location" name such as
+// "Asia/Tbilisi". LoadLocation alone accepts more, all without an error:
+// "" (UTC), "Local" (the server's own zone), and any zone file on the host,
+// e.g. "posixrules" or "EST5EDT" (UTC−5), and "Etc/GMT+4", which is UTC−4:
+// the sign in Etc/ names is inverted.
+func loadLocation(name string) (*time.Location, error) {
+	if !strings.Contains(name, "/") || strings.HasPrefix(name, "Etc/") {
+		return nil, fmt.Errorf("time zone %q: want an IANA Area/Location name like Asia/Tbilisi", name)
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, fmt.Errorf("time zone %q: %w", name, err)
+	}
+	return loc, nil
+}
+
+// ListCourts returns the club's courts in creation order (by id).
+// An unknown club and a club without courts both give an empty list:
+// call GetClub first to tell them apart.
+func (s *Store) ListCourts(ctx context.Context, clubID int64) ([]Court, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, club_id, name FROM courts WHERE club_id = $1 ORDER BY id`, clubID)
+	if err != nil {
+		return nil, fmt.Errorf("list courts of club %d: %w", clubID, err)
+	}
+	defer rows.Close() // gives the connection back to the pool
+
+	courts := []Court{}
+	for rows.Next() {
+		var c Court
+		if err := rows.Scan(&c.ID, &c.ClubID, &c.Name); err != nil {
+			return nil, fmt.Errorf("list courts of club %d: %w", clubID, err)
+		}
+		courts = append(courts, c)
+	}
+	// Next returns false both at the end and on an error mid-way; Err tells which.
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list courts of club %d: %w", clubID, err)
+	}
+	return courts, nil
+}
