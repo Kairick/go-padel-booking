@@ -71,6 +71,11 @@ func TestSlots(t *testing.T) {
 	}
 	// 02:30 does not exist in Prague on 2026-03-29: FreeCourts fails.
 	clockChange := store.Club{ID: 1, Schedule: availability.Schedule{Location: prague, Open: 2*time.Hour + 30*time.Minute, Close: 3*time.Hour + 30*time.Minute}}
+	la, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	laClub := store.Club{ID: 1, Schedule: availability.Schedule{Location: la, Open: 8 * time.Hour, Close: 10 * time.Hour}}
 	// The default clock: 2026-12-18 07:30 in Batumi, before opening, so every slot is shown.
 	morning := time.Date(2026, 12, 18, 7, 30, 0, 0, tbilisi)
 	// 2026-12-17 21:30 UTC is already the 18th in Batumi: "today" is the club's date.
@@ -136,9 +141,19 @@ func TestSlots(t *testing.T) {
 			wantBody: `{"error":"date is more than 6 days ahead"}` + "\n",
 		},
 		{
-			name: "today + 6", catalog: &fakeCatalog{club: club},
+			name: "today + 6: the whole day", catalog: &fakeCatalog{club: club, courts: courts},
 			path: "/clubs/1/slots?date=2026-12-24", wantStatus: http.StatusOK,
-			wantBody: `{"club_id":1,"date":"2026-12-24","timezone":"Asia/Tbilisi","slots":[]}` + "\n",
+			wantBody: `{"club_id":1,"date":"2026-12-24","timezone":"Asia/Tbilisi","slots":[` +
+				`{"start":"2026-12-24T08:00:00+04:00","end":"2026-12-24T09:00:00+04:00","courts":[{"id":2,"name":"Корт 2"},{"id":1,"name":"Корт 1"}]},` +
+				`{"start":"2026-12-24T09:00:00+04:00","end":"2026-12-24T10:00:00+04:00","courts":[{"id":2,"name":"Корт 2"},{"id":1,"name":"Корт 1"}]}]}` + "\n",
+		},
+		{
+			// West of UTC: the date must stay the 18th in Los Angeles (UTC midnight of
+			// the 18th is still the 17th there).
+			name: "club west of UTC", catalog: &fakeCatalog{club: laClub, courts: courts[:1]},
+			path: "/clubs/1/slots?date=2026-12-18", wantStatus: http.StatusOK, now: time.Date(2026, 12, 18, 8, 30, 0, 0, la),
+			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"America/Los_Angeles","slots":[` +
+				`{"start":"2026-12-18T09:00:00-08:00","end":"2026-12-18T10:00:00-08:00","courts":[{"id":2,"name":"Корт 2"}]}]}` + "\n",
 		},
 		{
 			name: "yesterday in Batumi though still today in UTC", catalog: &fakeCatalog{club: club, courts: courts},
@@ -249,5 +264,33 @@ func TestSlotsMethod(t *testing.T) {
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/clubs/1/slots?date=2026-12-18", nil))
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" || cat.calls != 0 {
 		t.Fatalf("POST: status %d, Allow %q, %d queries; want 405, \"GET, HEAD\", 0", rec.Code, rec.Header().Get("Allow"), cat.calls)
+	}
+}
+
+// TestSlotsClockReadOnce: the window and the filter use one reading of the
+// clock. This clock is 08:59:59 on the first call and 09:00 on any later one:
+// a second reading would hide the 09:00 slot that was free when the request came.
+func TestSlotsClockReadOnce(t *testing.T) {
+	tbilisi, err := time.LoadLocation("Asia/Tbilisi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := &fakeCatalog{
+		club:   store.Club{ID: 1, Schedule: availability.Schedule{Location: tbilisi, Open: 8 * time.Hour, Close: 10 * time.Hour}},
+		courts: []store.Court{{ID: 1, ClubID: 1, Name: "Корт 1"}},
+	}
+	calls := 0
+	clock := func() time.Time {
+		calls++
+		if calls == 1 {
+			return time.Date(2026, 12, 18, 8, 59, 59, 0, tbilisi)
+		}
+		return time.Date(2026, 12, 18, 9, 0, 0, 0, tbilisi)
+	}
+	router := NewRouter(slog.New(slog.DiscardHandler), &fakePinger{}, cat, clock)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/clubs/1/slots?date=2026-12-18", nil))
+	if calls != 1 || !strings.Contains(rec.Body.String(), `"start":"2026-12-18T09:00:00+04:00"`) {
+		t.Fatalf("clock read %d times, body %s; want 1 read and the 09:00 slot", calls, rec.Body)
 	}
 }

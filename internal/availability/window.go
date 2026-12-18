@@ -20,25 +20,24 @@ var (
 // date in the club's time zone, not the server's. At 01:00 in Batumi the
 // server (UTC) still has yesterday's date.
 func CheckDate(loc *time.Location, date, now time.Time) error {
-	days := daysBetween(now.In(loc), date)
+	today := utcMidnight(now.In(loc))
+	day := utcMidnight(date)
 	switch {
-	case days < 0:
+	case day.Before(today):
 		return ErrDateInPast
-	case days > DaysAhead:
+	case day.After(today.AddDate(0, 0, DaysAhead)):
 		return ErrDateTooFarAway
 	}
 	return nil
 }
 
-// daysBetween counts calendar days from a's date to b's date, each read in its
-// own location. Both dates are moved to UTC midnight, where every day is
-// exactly 24 hours long (no clock changes), so the division is exact.
-func daysBetween(a, b time.Time) int {
-	ay, am, ad := a.Date()
-	by, bm, bd := b.Date()
-	from := time.Date(ay, am, ad, 0, 0, 0, 0, time.UTC)
-	to := time.Date(by, bm, bd, 0, 0, 0, 0, time.UTC)
-	return int(to.Sub(from) / (24 * time.Hour))
+// utcMidnight keeps only t's calendar date (read in t's own location) and
+// puts it at midnight UTC. UTC has no clock changes, so two such values
+// compare as plain calendar dates. No subtraction: Time.Sub saturates at
+// about 292 years (Codex review of PR #30).
+func utcMidnight(t time.Time) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
 // NotStarted returns the slots that start after now. A slot already in

@@ -369,3 +369,14 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Mutation check, each fails a test: today in UTC, window of 7, past allowed, in-progress slot shown, slot starting now shown, nil list, 24-hour periods instead of calendar days, handler skipping the window, skipping `NotStarted`, or calling `time.Now` instead of the clock.
 - [agent] Found on the way: `.gitignore` had `testdata/rapid/`; a pattern with a slash in the middle is anchored to the repo root, so rapid's files in `internal/availability/testdata/rapid/` were never ignored (checked with `git check-ignore`). The journal entry of 1-1 said otherwise. → `**/testdata/rapid/`.
 - [agent] Real scenario on the real clock (Batumi 16:02): yesterday → 400 `date is in the past`; today → 6 slots from 17:00 (16:00 in progress, hidden); today + 6 → 15 slots from 08:00; today + 7 → 400. `make vet test lint` green.
+
+## 2026-12-18 — Task 1-5c: Codex review of PR #30
+
+- [agent] Codex review (static): no defect in the window or the filter; 4 test gaps and 1 wrong comment, all low. Checked each with a mutation on the old tests first:
+  1. A fixed clock cannot tell one reading from two: reading the clock again for `NotStarted` survived. → `TestSlotsClockReadOnce`: the clock gives 08:59:59 on the first call and 09:00 after; one call and the 09:00 slot are required.
+  2. No club west of UTC in the handler tests: passing `date.In(zone)` to `FreeCourts` survived (for Los Angeles UTC midnight of the 18th is still the 17th). → Los Angeles case with the exact JSON.
+  3. The `today + 6` case had no courts: a handler returning nothing for future dates survived. → courts added, exact JSON with both slots.
+  4. The property test counts `NotStarted` results with the same predicate as the code: a duplicated slot instead of the next one is already caught by the table test (checked); not changed.
+  5. The comment promised an exact day count, but `Time.Sub` saturates at ~292 years: 2026-12-18 → 9999-12-31 gave 106751 days (checked); the result was still right. → `CheckDate` compares dates instead of dividing: today and the date at UTC midnight, `day.Before(today)`, `day.After(today.AddDate(0, 0, 6))`; `daysBetween` removed.
+- [agent] After the rewrite one mutation survived: local midnights plus six 24-hour steps. It is wrong only in autumn (the night of 25 October 2026 in Prague has 25 hours, so the 26th, today + 6, is rejected) and the tests had only the spring week. → autumn Prague case; the mutation now fails it. The journal entry of 1-5c above claimed "24-hour periods instead of calendar days" was caught; that was a different mutation (of the old division code).
+- [agent] All 10 mutations of the window, the filter and the handler fail a test. `make vet test lint` green.

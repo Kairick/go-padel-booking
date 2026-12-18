@@ -35,14 +35,23 @@ func TestCheckDate(t *testing.T) {
 		})
 	}
 
-	// A week that contains a clock change: days are counted on the calendar,
-	// not as 24-hour periods. Prague, now = 2026-03-23 23:30, change on the 29th.
+	// Weeks that contain a clock change: days are counted on the calendar,
+	// not as 24-hour periods. Spring: Prague, now = 2026-03-23 23:30, change on the 29th.
 	pragueNow := time.Date(2026, 3, 23, 23, 30, 0, 0, prague(t))
 	if err := CheckDate(prague(t), date(3, 29), pragueNow); err != nil {
 		t.Errorf("Prague, clock change day is today + 6: %v", err)
 	}
 	if err := CheckDate(prague(t), date(3, 30), pragueNow); !errors.Is(err, ErrDateTooFarAway) {
 		t.Errorf("Prague, today + 7: got %v, want ErrDateTooFarAway", err)
+	}
+	// Autumn: the night of 25 October has 25 hours, so six 24-hour steps from
+	// 20 October midnight end at 23:00 on the 25th and would wrongly reject the 26th.
+	autumnNow := time.Date(2026, 10, 20, 10, 0, 0, 0, prague(t))
+	if err := CheckDate(prague(t), date(10, 26), autumnNow); err != nil {
+		t.Errorf("Prague autumn, today + 6: %v", err)
+	}
+	if err := CheckDate(prague(t), date(10, 27), autumnNow); !errors.Is(err, ErrDateTooFarAway) {
+		t.Errorf("Prague autumn, today + 7: got %v, want ErrDateTooFarAway", err)
 	}
 }
 
