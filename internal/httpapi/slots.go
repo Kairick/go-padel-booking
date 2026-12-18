@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -55,8 +56,15 @@ func slots(logger *slog.Logger, catalog Catalog) http.HandlerFunc {
 			writeError(w, logger, http.StatusBadRequest, "club id must be a positive integer")
 			return
 		}
-		// A missing parameter is "", which fails to parse like any other bad value.
-		date, err := time.Parse(dateLayout, r.URL.Query().Get("date"))
+		// Exactly one date. r.URL.Query().Get would take the first of several
+		// and silently drop a malformed pair like date=%ZZ.
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		dates := query["date"]
+		if err != nil || len(dates) != 1 {
+			writeError(w, logger, http.StatusBadRequest, "date must be given once, as YYYY-MM-DD")
+			return
+		}
+		date, err := time.Parse(dateLayout, dates[0])
 		if err != nil {
 			writeError(w, logger, http.StatusBadRequest, "date must be a real date as YYYY-MM-DD")
 			return
