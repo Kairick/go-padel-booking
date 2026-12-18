@@ -305,3 +305,27 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
   2. The courts test also passed with `ORDER BY name DESC` (two courts: id order matched one of the name orders), and its comment promised "storage order" without `ORDER BY`, which PostgreSQL does not guarantee. → three courts whose id order differs from name order both ways; comment says "no guaranteed order". Mutation check: no `ORDER BY`, `ORDER BY name`, `ORDER BY name DESC` each fail.
   3. The golang-migrate migrator was never closed, its connection stayed open for the whole test run. → `defer mig.Close()`.
   4. `go test -timeout` starts counting only inside `m.Run`, so a stalled container start could hang the run. → setup context with a 3-minute deadline. Limit: `mig.Up` takes no context, a DB that stops answering during migrations is not covered.
+
+## 2026-12-18 — Task 1-5a brief: free courts per slot (issue #25)
+
+- [agent → owner] 1-5 split in two (whole task ~250–300 lines): 1-5a grouping as a pure function, 1-5b HTTP endpoint. Proposed by the agent; the owner answered for 1-5a without objecting, not confirmed explicitly.
+- [agent] Brief: `FreeSlots` is per court, the response is per time (owner's choice in 1-4). The function works with court ids, not `store.Court`: `store` imports `availability`, and Go forbids import cycles (in Python a cycle sometimes works, sometimes `ImportError`). Busy time stays per court, `nil` until stage 2. Options: A build the grid once, check every court per slot; B `FreeSlots` per court, then group in a map and sort; C group in the handler. Maps mentioned only in passing (random order, zero value for a missing key, `time.Time` as a key compares the zone pointer); full brief in 1-5b.
+- [owner] Chose A. Why: fits how clubs work (opening hours are a club setting, so every court of a club has the same grid).
+- [owner] Slots where every court is busy are left out. Why: no point sending empty information.
+
+## 2026-12-18 — Task 1-5a: `availability.FreeCourts` (issue #25)
+
+- [agent] `FreeCourts(schedule, date, []CourtBusy) → []SlotCourts`: the grid from `FreeSlots` without busy time, then for each slot the courts whose busy time does not overlap it, in the input order of courts; fully busy slots left out; no slots → empty non-nil list (for `[]` instead of `null` in JSON in 1-5b).
+- [agent] Tests: table test in `Asia/Tbilisi` (court order 3, 1 kept; 09:00 busy on both → left out; 10:00 → only court 3; no courts; 08:00–22:30 → error). Property test in `Europe/Prague` (DST days included): a court is listed at a slot if and only if `FreeSlots` for that court alone has it; no empty slot; time order; only grid slots. 20 000 checks green.
+- [agent] Own mistake caught before the commit: the first version of the test used a map keyed by `time.Time` and `==` on `Interval` — the trap from the brief. It passed only because all times came from the same `time.Date` call; rewritten with `Equal` (`sameSlot`).
+- [agent] Mutation check, each fails a test: keep empty slots, ignore busy time, nil list, use the first court's busy time for all, reverse court order, check only the first minute of a slot. Throwaway `go run` demo (08:00–13:00, court 1 busy 09–11, court 2 10–11): `08 [1 2 3]`, `09 [2 3]`, `10 [3]`, `11 [1 2 3]`, `12 [1 2 3]`. `make vet test lint` green.
+
+## 2026-12-18 — Task 1-5a: Codex review of PR #26
+
+- [agent] Codex review (static), 5 findings, all real; the first two reproduced before fixing:
+  1. Pre-existing bug in `FreeSlots` (task 1-1), inherited by `FreeCourts`: on the spring clock change a closing time in the skipped hour moves forward. Prague 2026-03-29, 00:30–02:30: 02:30 becomes 03:30 CEST, still exactly 2 real hours after 00:30 CET, so the span check passed and a slot ran 01:30 CET–03:30 CEST, past closing. The 1-1 test covered only hours that are wholly skipped (02:30–03:30). → `FreeSlots` checks that opening and closing resolve to the requested wall-clock time (`atWallClock`, expected value built in UTC, 24:00 = next day 00:00), else an error; case added to `TestFreeSlotsNonexistentHours`.
+  2. A court id listed twice: one entry busy, one free → the court shown free (reproduced: `08:00 [7]`). Store ids are unique (primary key), so it is an input-contract gap. → error `court N is listed twice` (explicit failure rather than a silent merge).
+  3. The property test checked membership only: extra, repeated or reordered ids passed. → unique ids in shuffled order (`rapid.Permutation`), each slot's ids compared in full with the expected list in input order.
+  4. "DST days included" depended on the random seed, and the property test used the same `FreeSlots` grid as the code, so it could not catch finding 1. → fixed fall-back case `TestFreeCourtsFallBack` (Prague 2026-10-25, 02:00 happens twice; booking the first leaves the second free); comment now says a clock-change day "may be drawn".
+  5. Non-nil empty result asserted only for nil courts. → case "every court busy all day" (quiz 1-5a, question 3).
+- [agent] Mutation check, each fails a test: no wall-clock check, no duplicate check, extra id, repeated id, ids sorted instead of input order, nil when every court is busy. `make vet test lint` green, 20 000 property checks.

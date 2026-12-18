@@ -8,6 +8,8 @@ package availability
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"time"
 )
 
@@ -52,8 +54,14 @@ func FreeSlots(s Schedule, date time.Time, busy []Interval) ([]Interval, error) 
 	// wall clock, so a DST change at night does not move opening hours.
 	open := time.Date(y, m, d, 0, int(s.Open/time.Minute), 0, 0, s.Location)
 	closing := time.Date(y, m, d, 0, int(s.Close/time.Minute), 0, 0, s.Location)
-	// On a clock-change day the real time between them can differ from the
-	// wall-clock hours, or be zero if the hours do not exist that day.
+	// On a spring clock-change day a time in the skipped hour does not exist:
+	// time.Date moves it (02:30 becomes 03:30), and the grid would run past
+	// closing. Refuse instead (Codex review of PR #26).
+	if !atWallClock(open, y, m, d, s.Open) || !atWallClock(closing, y, m, d, s.Close) {
+		return nil, errors.New("schedule: on this date the opening or closing time does not exist (clock change)")
+	}
+	// On a clock-change day the real time between them can also differ from
+	// the wall-clock hours.
 	if span := closing.Sub(open); span <= 0 || span%SlotLength != 0 {
 		return nil, errors.New("schedule: on this date, after the clock change, opening hours are not a whole number of one-hour slots")
 	}
@@ -66,6 +74,16 @@ func FreeSlots(s Schedule, date time.Time, busy []Interval) ([]Interval, error) 
 		}
 	}
 	return free, nil
+}
+
+// atWallClock reports whether t shows the wall-clock time offset after
+// midnight of y-m-d (24:00 is the next day's 00:00). The expected value is
+// built in UTC, which has no clock changes.
+func atWallClock(t time.Time, y int, m time.Month, d int, offset time.Duration) bool {
+	want := time.Date(y, m, d, 0, int(offset/time.Minute), 0, 0, time.UTC)
+	gy, gm, gd := t.Date()
+	wy, wm, wd := want.Date()
+	return gy == wy && gm == wm && gd == wd && t.Hour() == want.Hour() && t.Minute() == want.Minute()
 }
 
 func overlapsAny(slot Interval, busy []Interval) bool {
@@ -91,4 +109,51 @@ func (s Schedule) validate() error {
 		return errors.New("schedule: opening hours must be a whole number of one-hour slots")
 	}
 	return nil
+}
+
+// CourtBusy is one court's busy time on the day. Courts are identified by id
+// only: this package cannot use store.Court, because store imports it and Go
+// forbids import cycles.
+type CourtBusy struct {
+	CourtID int64
+	Busy    []Interval
+}
+
+// SlotCourts is a grid slot and the courts that are free for all of it.
+type SlotCourts struct {
+	Slot     Interval
+	CourtIDs []int64
+}
+
+// FreeCourts returns the day's grid slots in time order, each with the ids of
+// the courts free for the whole slot, in the order of courts. Slots where no
+// court is free are left out (owner's choice: the client sees only what can be
+// booked). No slots at all gives an empty, non-nil list. A court id listed
+// twice is an error: its two busy lists would disagree about the court.
+//
+// The grid is built once for the club: all courts of a club share its opening
+// hours (option A of the 1-5a brief), so a slot is the same for every court.
+func FreeCourts(s Schedule, date time.Time, courts []CourtBusy) ([]SlotCourts, error) {
+	for i, c := range courts {
+		if slices.ContainsFunc(courts[:i], func(p CourtBusy) bool { return p.CourtID == c.CourtID }) {
+			return nil, fmt.Errorf("court %d is listed twice", c.CourtID)
+		}
+	}
+	grid, err := FreeSlots(s, date, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := []SlotCourts{}
+	for _, slot := range grid {
+		var free []int64
+		for _, c := range courts {
+			if !overlapsAny(slot, c.Busy) {
+				free = append(free, c.CourtID)
+			}
+		}
+		if len(free) > 0 {
+			out = append(out, SlotCourts{Slot: slot, CourtIDs: free})
+		}
+	}
+	return out, nil
 }
