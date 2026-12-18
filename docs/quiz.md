@@ -324,3 +324,16 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
    - [owner] The court is not returned; nil is turned into an empty list, not None.
    - [agent] First half right: all 15 slots are fully busy and left out, result is an empty list. Second half reversed: `nil` is not turned into anything, it becomes JSON `null`; that is why the code creates `[]SlotCourts{}`. Checked with `go run`: `len 0, nil false`, `[]` vs `null`.
 - [owner] Diff question: what does `out := []SlotCourts{}` mean — a list of empty objects? Can it be created with data? [agent] Composite literal: type, then elements in braces; `{}` = zero elements, not zero-valued ones. With data: `[]SlotCourts{{Slot: …, CourtIDs: []int64{1, 2}}}`. Compared with `var` (nil), `make(T, 0, n)` (empty, capacity n) and `make(T, n)` (n zero-valued elements — the real "list of empty objects").
+
+## 2026-12-18 — Task 1-5b: `GET /clubs/{id}/slots?date=`
+
+1. A bug puts court id 5 into `CourtIDs`, `names` has no 5. What is in the JSON for it? (where to look: `slots.go`, `names` map and its lookup; map part of the brief)
+   - [owner] An empty value: a dictionary does not throw when the key is missing.
+   - [agent] Right: `"name":""`, no panic, no error (checked: `names[5]` → `""`). Analogy corrected: Python `d[5]` raises `KeyError`; Go `m[k]` behaves like `d.get(k, "")` (zero value of the type). `name, ok := names[id]` tells a missing key from an empty name; not needed here, ids come from the same court list.
+2. `GET /clubs/999/slots` without `date`, no club 999: 400 or 404? (where to look: `slots.go`, order of checks)
+   - [owner] 400, it is checked first.
+   - [agent] Right (checked with curl). Input is checked before the DB: a bad request costs no query.
+3. Courts built by ranging over the map instead of `sc.CourtIDs`: does `free slots with courts` fail always, never or sometimes?
+   - [owner] Did not understand the question or where to look.
+   - [agent] The question was unclear: it should have shown the rewritten loop. Sometimes: map iteration order is random by design; 1000 traversals of a 2-court map gave `2 1` 868 times and `1 2` 132 times. The test (expects `[2, 1]`) would be nondeterministic — a flaky test, worse than a failing one. (Corrected after Codex review: the rewritten loop runs once per slot, two slots in the test, so the failure rate is not the 13% of one traversal; no exact rate claimed.) Hence the map is used only for lookups, order comes from slices.
+- [owner] Diff question: what are the quoted strings after the field types (`json:"club_id"`)? [agent] Struct tags: metadata read by `encoding/json` (↔ pydantic `alias`); without a tag the Go name is used (`ClubID`); `json:"-"` hides a field, `omitempty` skips an empty one; lowercase fields are never encoded (unexported, invisible to another package); the compiler does not check tags, `go vet` does. Checked with `go run`.

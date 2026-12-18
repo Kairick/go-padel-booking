@@ -329,3 +329,33 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
   4. "DST days included" depended on the random seed, and the property test used the same `FreeSlots` grid as the code, so it could not catch finding 1. → fixed fall-back case `TestFreeCourtsFallBack` (Prague 2026-10-25, 02:00 happens twice; booking the first leaves the second free); comment now says a clock-change day "may be drawn".
   5. Non-nil empty result asserted only for nil courts. → case "every court busy all day" (quiz 1-5a, question 3).
 - [agent] Mutation check, each fails a test: no wall-clock check, no duplicate check, extra id, repeated id, ids sorted instead of input order, nil when every court is busy. `make vet test lint` green, 20 000 property checks.
+
+## 2026-12-18 — Task 1-5b brief: slots endpoint (issue #27)
+
+- [agent] Brief: path wildcard `{id}` + `r.PathValue`, `strconv.ParseInt`; `r.URL.Query().Get` gives `""` when missing; `time.Parse` with the reference-time layout `2006-01-02` (not `%Y-%m-%d`); JSON struct tags ↔ pydantic aliases, `time.Time` as RFC 3339 with the club's offset; maps (↔ `dict`: zero value for a missing key, `v, ok`, writing to a nil map panics, random iteration order); errors → 400 / 404 (`errors.Is(err, store.ErrNotFound)`) / 500 with details only in the log.
+- [owner] Handler dependency: option A, an interface in `httpapi` faked in tests. Why: that is how it is done in Go (interface declared where it is used).
+- [owner] Response: courts with id and name inside each slot (option (a)), not ids plus a separate list. Why: no point in a slot with ids only.
+- [owner] Date rules: missing date → error; a date before today → error; today → only slots not yet passed; forward: today + 6 days (Monday → Monday to Sunday).
+- [agent] "Today" needs a clock and a way to fix it in tests (new concept): options A `now func() time.Time` parameter, B `Clock` interface, C a global swapped in tests. [owner] Chose A. [agent] Asked about the slot in progress (12:30, 12:00–13:00): [owner] hidden.
+- [agent → owner] 1-5 split again: 1-5b endpoint without a date window, 1-5c date window and clock (issue #28). [owner] Agreed.
+
+## 2026-12-18 — Task 1-5b: `GET /clubs/{id}/slots?date=` (issue #27)
+
+- [agent] `httpapi.Catalog` interface (`GetClub`, `ListCourts`), `*store.Store` passed in `main`; handler `slots`: id must be a positive int64, `date` strict `YYYY-MM-DD` (missing, `18.12.2026`, `2026-1-5`, `2026-02-30` → 400), 3 s timeout for the DB queries, `ErrNotFound` → 404, any other error → 500 `{"error":"internal error"}` with the cause logged. Busy time empty for every court (no bookings until stage 2). Names joined through `map[int64]string`; order comes from the slices, the map is never ranged over. `respond.go`: `writeJSON`, `writeStatus` on top of it, `writeError` (`{"error": ...}`).
+- [agent] A clock-change day where the hours do not exist gives 500 (club data, not the client's request).
+- [agent] Tests through the real router (`PathValue` is set only by the mux), fake catalog: exact JSON for a 2-slot day with courts in `ListCourts` order, `"slots":[]` for a club without courts, 400 cases, 404, two 500 cases (cause in the log, not in the body), deadline on the DB context. Mutation check, each fails a test: no positive-id check, no `ErrNotFound` mapping, cause leaked in the 500 body, cause not logged, no timeout, nil slots list (`null`), wrong name lookup, wrong date.
+- [agent] Real scenario on compose (`make up`, `make migrate`, two clubs and three courts inserted with psql): 15 slots 08:00–23:00 `+04:00` with three named courts; empty club → `"slots":[]`; no date, `2026-02-30`, `abc` → 400; unknown club → 404; POST → 405; `docker compose stop db` → 500 `internal error`, the log has `SQLSTATE 57P01`; after `start db` `/ready` 200. Test clubs left in the local compose DB for the owner's own curl.
+
+## 2026-12-18 — Task 1-5b: Codex review of PR #29
+
+- [agent] Codex review (static), 9 findings; the three about behaviour reproduced on the running service first:
+  1. `date=9999-12-31` for a club closing at 24:00: the last slot ends in year 10000, `time.Time` cannot be encoded, and the 200 status was already sent → an empty 200 (reproduced, log `year outside of range [0,9999]`). → `writeJSON` encodes first, then writes; on an encoding error a generic 500 with the cause logged. Unreachable after 1-5c (7-day window), fixed anyway: it guards every endpoint.
+  2. Historical offsets: `Asia/Tbilisi` on 1900-01-01 is +02:59:11, JSON shows `+02:59` (reproduced), 11 seconds off. Not fixed: past dates become 400 in 1-5c; noted in #28.
+  3. `?date=2026-12-18&date=bogus` and `&date=%ZZ` gave 200: `Query().Get` takes the first value and drops a malformed pair (reproduced). → `url.ParseQuery` with its error checked, exactly one `date`, else 400.
+  4. Deadline test checked only `GetClub` and only "some deadline". → the fake records both contexts; both deadlines must be `slotsTimeout` after the request (bounds from before and after the call). The agent's first version of this check measured from the wrong moment and failed; bounds fixed.
+  5. The fake returned bare `ErrNotFound`, so `==` instead of `errors.Is` passed; ids passed to the store were not checked. → the fake wraps with `%w` like the store; 200 cases assert both queries ask about the path id.
+  6. 400 body checked by substring; bad requests could reach the DB. → body decoded, `error` must be a non-empty string; zero catalog calls on every 400 (includes quiz 1-5b question 2: unknown club, no date).
+  7. No test for a `FreeCourts` error. → Prague club opening at 02:30 on 2026-03-29 → generic 500, `does not exist` in the log.
+  8. No method test. → POST → 405, `Allow: GET, HEAD`, no DB call.
+  9. Quiz 1-5b question 3 quoted ~13% from one map traversal, but the rewritten loop runs once per slot. → wording fixed, no rate claimed.
+- [agent] Mutation check, each fails a test: one per finding (encode after the header, `Query().Get`, `==`, wrong id to `ListCourts`, `ListCourts` without the deadline, 30 s timeout, 400 body not an object, DB asked before validation, `FreeCourts` error as 400, no method in the pattern) plus the 6 earlier ones. Real scenario after `make up`: the three reproductions now give 500 `internal error` (cause logged), 400, 400; a normal request 200. `make vet test lint` green.
