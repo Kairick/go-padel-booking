@@ -42,7 +42,7 @@ func TestReady(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			db := &fakePinger{err: tt.pingErr}
-			router := NewRouter(slog.New(slog.DiscardHandler), db)
+			router := NewRouter(slog.New(slog.DiscardHandler), db, nil)
 			rec := httptest.NewRecorder()
 
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ready", nil))
