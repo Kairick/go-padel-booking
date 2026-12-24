@@ -427,3 +427,16 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
   1. Real, reproduced with a failing test first: a court of another club that is busy at that time gave `ErrTimeTaken` instead of `ErrNotFound`, because PostgreSQL checks the exclusion constraint before the foreign key. → the insert takes the court from `courts` by id and club (`INSERT … SELECT`); no row → `ErrNotFound`. The mapping of `booking_courts_court_fk` is removed; the foreign key stays as the DB's own guard.
   2. Real, not fixed: with a cancelled request the rollback cannot be sent, so pgx closes the connection instead of returning it to the pool. The data is safe (the server rolls back), the cost is one reconnect; a separate cleanup context is not worth the extra code now. The comment says what happens.
 - [agent] Mutation check of the new code, each fails a test: no club filter, no check for zero rows, no rollback.
+
+## 2026-12-24 — Task 2-3 brief: parallel bookings (issue #35)
+
+- [agent] Brief: goroutine ↔ `asyncio.gather`, `sync.WaitGroup`, one slice cell per goroutine, `go test -race`; goroutines run at the same time on several cores, not only between `await`s. Options against the deadlocks found in 2-2, measured (30 rounds of 20 parallel requests for one time): as is 19 s and 19 deadlocks; A lock the court row first 0.35 s, none; B retry on deadlock not finished in 2 minutes; C report a deadlock as "time taken", as slow as now. For different times on one court: as is 0.09 s, A 0.28 s. Recommended A.
+- [owner] Chose A. Why: it is the one that solves the deadlocks, at the price of some extra time in the normal case.
+
+## 2026-12-24 — Task 2-3: court lock and parallel tests (issue #35)
+
+- [agent] `CreateBooking` first runs `SELECT … FROM courts WHERE id AND club_id FOR NO KEY UPDATE`. The same query answers "no such court in this club", so the `INSERT … SELECT` of 2-2 and the mapping of the club foreign key are gone. `NO KEY`: foreign key checks of other inserts do not wait for it.
+- [agent] The lock is not the guarantee: the code does not check for overlaps, the constraint does. With the constraint weakened and the lock kept, all 20 parallel requests are booked.
+- [agent] Tests: 10 rounds of 20 parallel requests (one booking, 19 `ErrTimeTaken`, no other errors); property test, 2–12 random requests on two courts at once (the DB holds exactly the accepted ones, no overlaps, every refused one overlaps an accepted one); a held court row makes `CreateBooking` wait, another court does not. Store tests repeated 8 times with `-race`, green.
+- [agent] The last test was added after a mutation check: without the lock the 20-request test failed only 3 times out of 4, deadlocks do not happen in every run. The new test failed 5 out of 5. Other mutations, each fails a test: no club filter, all courts of the club locked, no rollback (the run hangs until its timeout), no `wg.Wait()` (every request looks booked), weakened constraint.
+- [agent] Real scenario on the compose DB: 30 rounds of 20 parallel requests, each round 1 booked and 19 "time taken", 0.44 s in total.
