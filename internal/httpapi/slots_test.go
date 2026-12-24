@@ -283,20 +283,26 @@ func TestSlotsQueryDeadline(t *testing.T) {
 	}
 }
 
-// TestSlotsAsksForClubDay: bookings are asked for the club's calendar day, also
-// when a clock change makes it 23 or 25 hours long.
-func TestSlotsAsksForClubDay(t *testing.T) {
-	for _, tt := range []struct{ zone, date, start, end string }{
-		{"Asia/Tbilisi", "2026-12-31", "2026-12-30T20:00:00Z", "2026-12-31T20:00:00Z"},
-		{"America/Los_Angeles", "2026-12-18", "2026-12-18T08:00:00Z", "2026-12-19T08:00:00Z"},
-		{"Europe/Prague", "2026-03-29", "2026-03-28T23:00:00Z", "2026-03-29T22:00:00Z"}, // 23 h
-		{"Europe/Prague", "2026-10-25", "2026-10-24T22:00:00Z", "2026-10-25T23:00:00Z"}, // 25 h
+// TestSlotsAsksForOpenHours: bookings are asked for the club's working hours on
+// that date in its own zone.
+func TestSlotsAsksForOpenHours(t *testing.T) {
+	const h, m = time.Hour, time.Minute
+	for _, tt := range []struct {
+		zone, date  string
+		open, close time.Duration
+		start, end  string
+	}{
+		{"Asia/Tbilisi", "2026-12-31", 8 * h, 24 * h, "2026-12-31T04:00:00Z", "2026-12-31T20:00:00Z"},
+		{"America/Los_Angeles", "2026-12-18", 8 * h, 23 * h, "2026-12-18T16:00:00Z", "2026-12-19T07:00:00Z"},
+		{"Europe/Prague", "2026-03-29", 8 * h, 23 * h, "2026-03-29T06:00:00Z", "2026-03-29T21:00:00Z"}, // clock change at night
+		// The next midnight does not exist: 23:59 is followed by 01:00.
+		{"America/Santiago", "2026-09-05", 8*h + 30*m, 23*h + 30*m, "2026-09-05T12:30:00Z", "2026-09-06T03:30:00Z"},
 	} {
 		loc, err := time.LoadLocation(tt.zone)
 		if err != nil {
 			t.Fatal(err)
 		}
-		cat := &fakeCatalog{club: store.Club{ID: 1, Schedule: availability.Schedule{Location: loc, Open: 8 * time.Hour, Close: 10 * time.Hour}}}
+		cat := &fakeCatalog{club: store.Club{ID: 1, Schedule: availability.Schedule{Location: loc, Open: tt.open, Close: tt.close}}}
 		clock := func() time.Time {
 			day, _ := time.ParseInLocation(dateLayout, tt.date, loc)
 			return day

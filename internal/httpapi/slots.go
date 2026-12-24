@@ -99,7 +99,16 @@ func slots(logger *slog.Logger, catalog Catalog, now func() time.Time) http.Hand
 			return
 		}
 
-		booked, err := catalog.ListBusy(ctx, clubID, clubDay(club.Schedule.Location, date))
+		// Bookings within the working hours: every slot below lies inside them.
+		// Not midnight to midnight: some zones change the clock at midnight, and
+		// then that moment does not exist (Codex review of PR #40).
+		hours, err := club.Schedule.OpenHours(date)
+		if err != nil {
+			// Bad hours on this date (e.g. a clock change): our data, not the client's request.
+			internalError(w, logger, "slots: open hours", err)
+			return
+		}
+		booked, err := catalog.ListBusy(ctx, clubID, hours)
 		if err != nil {
 			internalError(w, logger, "slots: list busy time", err)
 			return
@@ -113,7 +122,6 @@ func slots(logger *slog.Logger, catalog Catalog, now func() time.Time) http.Hand
 		}
 		free, err := availability.FreeCourts(club.Schedule, date, busy)
 		if err != nil {
-			// Bad hours on this date (e.g. a clock change): our data, not the client's request.
 			internalError(w, logger, "slots: free courts", err)
 			return
 		}
@@ -134,16 +142,6 @@ func slots(logger *slog.Logger, catalog Catalog, now func() time.Time) http.Hand
 			resp.Slots = append(resp.Slots, s)
 		}
 		writeJSON(w, logger, http.StatusOK, resp)
-	}
-}
-
-// clubDay is the whole calendar day of date in the club's zone, from midnight to
-// midnight: in Batumi (UTC+4) it starts at 20:00 UTC the day before.
-func clubDay(loc *time.Location, date time.Time) availability.Interval {
-	y, m, d := date.Date()
-	return availability.Interval{
-		Start: time.Date(y, m, d, 0, 0, 0, 0, loc),
-		End:   time.Date(y, m, d+1, 0, 0, 0, 0, loc), // the 32nd becomes the 1st
 	}
 }
 

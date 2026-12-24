@@ -42,12 +42,12 @@ type Schedule struct {
 	Close time.Duration
 }
 
-// FreeSlots returns the grid slots of the given date that overlap no busy
-// interval, in time order. Only the year, month and day of date are used:
-// they are read as a date in the club's time zone.
-func FreeSlots(s Schedule, date time.Time, busy []Interval) ([]Interval, error) {
+// OpenHours returns the club's working time on the given date, from opening to
+// closing. Only the year, month and day of date are used: they are read as a
+// date in the club's time zone.
+func (s Schedule) OpenHours(date time.Time) (Interval, error) {
 	if err := s.validate(); err != nil {
-		return nil, err
+		return Interval{}, err
 	}
 	y, m, d := date.Date()
 	// time.Date normalizes overflow: minute 480 becomes 08:00. Built from the
@@ -58,16 +58,25 @@ func FreeSlots(s Schedule, date time.Time, busy []Interval) ([]Interval, error) 
 	// time.Date moves it (02:30 becomes 03:30), and the grid would run past
 	// closing. Refuse instead (Codex review of PR #26).
 	if !atWallClock(open, y, m, d, s.Open) || !atWallClock(closing, y, m, d, s.Close) {
-		return nil, errors.New("schedule: on this date the opening or closing time does not exist (clock change)")
+		return Interval{}, errors.New("schedule: on this date the opening or closing time does not exist (clock change)")
 	}
 	// On a clock-change day the real time between them can also differ from
 	// the wall-clock hours.
 	if span := closing.Sub(open); span <= 0 || span%SlotLength != 0 {
-		return nil, errors.New("schedule: on this date, after the clock change, opening hours are not a whole number of one-hour slots")
+		return Interval{}, errors.New("schedule: on this date, after the clock change, opening hours are not a whole number of one-hour slots")
 	}
+	return Interval{Start: open, End: closing}, nil
+}
 
+// FreeSlots returns the grid slots of the given date that overlap no busy
+// interval, in time order. For the date, see OpenHours.
+func FreeSlots(s Schedule, date time.Time, busy []Interval) ([]Interval, error) {
+	hours, err := s.OpenHours(date)
+	if err != nil {
+		return nil, err
+	}
 	var free []Interval
-	for start := open; !start.Add(SlotLength).After(closing); start = start.Add(SlotLength) {
+	for start := hours.Start; !start.Add(SlotLength).After(hours.End); start = start.Add(SlotLength) {
 		slot := Interval{Start: start, End: start.Add(SlotLength)}
 		if !overlapsAny(slot, busy) {
 			free = append(free, slot)
