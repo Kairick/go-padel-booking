@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -29,27 +30,38 @@ func (s *Store) CreateBooking(ctx context.Context, clubID, courtID int64, start,
 	// server rolls back by itself.
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Both queries go through tx, not s.pool: the pool would run them on another
+	// All queries go through tx, not s.pool: the pool would run them on another
 	// connection, outside this transaction.
+
+	// Lock the court row until the end of the transaction: parallel bookings of
+	// one court go one by one. Without it nothing is sold twice (the constraint
+	// holds), but they deadlock on the constraint and wait a second or more.
+	// NO KEY: does not block inserts that only reference the court.
+	var locked int64
+	err = tx.QueryRow(ctx,
+		`SELECT id FROM courts WHERE id = $1 AND club_id = $2 FOR NO KEY UPDATE`, courtID, clubID,
+	).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, fmt.Errorf("create booking: club %d, court %d: %w", clubID, courtID, ErrNotFound)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("create booking: lock court %d: %w", courtID, err)
+	}
+
 	var id int64
 	var status string
 	err = tx.QueryRow(ctx,
 		`INSERT INTO bookings (club_id) VALUES ($1) RETURNING id, status`, clubID,
 	).Scan(&id, &status)
 	if err != nil {
-		return 0, fmt.Errorf("create booking: club %d: %w", clubID, bookingError(err))
+		return 0, fmt.Errorf("create booking: club %d: %w", clubID, err)
 	}
-	// The court is looked up in this club: a court of another club gives no row,
-	// so the answer does not depend on that club's bookings.
-	tag, err := tx.Exec(ctx,
+	_, err = tx.Exec(ctx,
 		`INSERT INTO booking_courts (booking_id, court_id, club_id, status, starts_at, ends_at)
-		 SELECT $1, id, club_id, $4, $5, $6 FROM courts WHERE id = $2 AND club_id = $3`,
+		 VALUES ($1, $2, $3, $4, $5, $6)`,
 		id, courtID, clubID, status, start, end)
 	if err != nil {
 		return 0, fmt.Errorf("create booking: club %d, court %d: %w", clubID, courtID, bookingError(err))
-	}
-	if tag.RowsAffected() == 0 {
-		return 0, fmt.Errorf("create booking: club %d, court %d: %w", clubID, courtID, ErrNotFound)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -58,18 +70,12 @@ func (s *Store) CreateBooking(ctx context.Context, clubID, courtID int64, start,
 	return id, nil
 }
 
-// bookingError turns a violated constraint into an error of this package;
+// bookingError turns a violated booking_courts_no_overlap into ErrTimeTaken;
 // any other error is returned as it is.
 func bookingError(err error) error {
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) {
-		return err
-	}
-	switch pgErr.ConstraintName {
-	case "booking_courts_no_overlap":
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "booking_courts_no_overlap" {
 		return ErrTimeTaken
-	case "bookings_club_id_fkey":
-		return ErrNotFound
 	}
 	return err
 }
