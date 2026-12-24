@@ -14,11 +14,12 @@ import (
 )
 
 // Catalog is what the slots handler needs from the database. It is declared
-// here, where it is used: *store.Store has both methods, so it satisfies the
+// here, where it is used: *store.Store has these methods, so it satisfies the
 // interface without knowing about it; tests pass a fake.
 type Catalog interface {
 	GetClub(ctx context.Context, id int64) (store.Club, error)
 	ListCourts(ctx context.Context, clubID int64) ([]store.Court, error)
+	ListBusy(ctx context.Context, clubID int64, during availability.Interval) (map[int64][]availability.Interval, error)
 }
 
 // dateLayout is YYYY-MM-DD. Go layouts are written as the reference time
@@ -98,11 +99,16 @@ func slots(logger *slog.Logger, catalog Catalog, now func() time.Time) http.Hand
 			return
 		}
 
-		// No bookings yet (stage 2): every court has no busy time.
+		booked, err := catalog.ListBusy(ctx, clubID, clubDay(club.Schedule.Location, date))
+		if err != nil {
+			internalError(w, logger, "slots: list busy time", err)
+			return
+		}
+
 		busy := make([]availability.CourtBusy, len(courts))
 		names := make(map[int64]string, len(courts)) // court id → name, for lookups only
 		for i, c := range courts {
-			busy[i] = availability.CourtBusy{CourtID: c.ID}
+			busy[i] = availability.CourtBusy{CourtID: c.ID, Busy: booked[c.ID]} // no key → nil: no bookings
 			names[c.ID] = c.Name
 		}
 		free, err := availability.FreeCourts(club.Schedule, date, busy)
@@ -128,6 +134,16 @@ func slots(logger *slog.Logger, catalog Catalog, now func() time.Time) http.Hand
 			resp.Slots = append(resp.Slots, s)
 		}
 		writeJSON(w, logger, http.StatusOK, resp)
+	}
+}
+
+// clubDay is the whole calendar day of date in the club's zone, from midnight to
+// midnight: in Batumi (UTC+4) it starts at 20:00 UTC the day before.
+func clubDay(loc *time.Location, date time.Time) availability.Interval {
+	y, m, d := date.Date()
+	return availability.Interval{
+		Start: time.Date(y, m, d, 0, 0, 0, 0, loc),
+		End:   time.Date(y, m, d+1, 0, 0, 0, 0, loc), // the 32nd becomes the 1st
 	}
 }
 

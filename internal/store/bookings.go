@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/Kairick/go-padel-booking/internal/availability"
 )
 
 // ErrTimeTaken means the court already has a booking that overlaps the time.
@@ -78,4 +80,36 @@ func bookingError(err error) error {
 		return ErrTimeTaken
 	}
 	return err
+}
+
+// ListBusy returns the booked time of the club's courts that overlaps during,
+// by court id, in time order. A court without bookings is not in the map.
+func (s *Store) ListBusy(ctx context.Context, clubID int64, during availability.Interval) (map[int64][]availability.Interval, error) {
+	// The time condition is written exactly as in booking_courts_no_overlap:
+	// only then does PostgreSQL use the index of that constraint.
+	rows, err := s.pool.Query(ctx,
+		`SELECT bc.court_id, bc.starts_at, bc.ends_at
+		 FROM courts c JOIN booking_courts bc ON bc.court_id = c.id
+		 WHERE c.club_id = $1 AND bc.status <> 'cancelled'
+		   AND tstzrange(bc.starts_at, bc.ends_at) && tstzrange($2, $3)
+		 ORDER BY bc.starts_at`,
+		clubID, during.Start, during.End)
+	if err != nil {
+		return nil, fmt.Errorf("list busy time of club %d: %w", clubID, err)
+	}
+	defer rows.Close()
+
+	busy := map[int64][]availability.Interval{}
+	for rows.Next() {
+		var courtID int64
+		var booked availability.Interval
+		if err := rows.Scan(&courtID, &booked.Start, &booked.End); err != nil {
+			return nil, fmt.Errorf("list busy time of club %d: %w", clubID, err)
+		}
+		busy[courtID] = append(busy[courtID], booked)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list busy time of club %d: %w", clubID, err)
+	}
+	return busy, nil
 }
