@@ -26,10 +26,13 @@ type fakeCatalog struct {
 	courts    []store.Court
 	clubErr   error
 	courtsErr error
+	busy      map[int64][]availability.Interval
+	busyErr   error
 
 	calls     int
 	ids       []int64
 	deadlines []time.Time // zero time: the context had no deadline
+	during    availability.Interval
 }
 
 func (f *fakeCatalog) record(ctx context.Context, id int64) {
@@ -53,6 +56,12 @@ func (f *fakeCatalog) GetClub(ctx context.Context, id int64) (store.Club, error)
 func (f *fakeCatalog) ListCourts(ctx context.Context, clubID int64) ([]store.Court, error) {
 	f.record(ctx, clubID)
 	return f.courts, f.courtsErr
+}
+
+func (f *fakeCatalog) ListBusy(ctx context.Context, clubID int64, during availability.Interval) (map[int64][]availability.Interval, error) {
+	f.record(ctx, clubID)
+	f.during = during
+	return f.busy, f.busyErr
 }
 
 func TestSlots(t *testing.T) {
@@ -80,6 +89,13 @@ func TestSlots(t *testing.T) {
 	morning := time.Date(2026, 12, 18, 7, 30, 0, 0, tbilisi)
 	// 2026-12-17 21:30 UTC is already the 18th in Batumi: "today" is the club's date.
 	batumiNightUTC := time.Date(2026, 12, 17, 21, 30, 0, 0, time.UTC)
+
+	// On the 18th court 2 is booked 08:00–10:00, court 1 only 09:00–10:00.
+	hour := func(h int) time.Time { return time.Date(2026, 12, 18, h, 0, 0, 0, tbilisi) }
+	busy := map[int64][]availability.Interval{
+		2: {{Start: hour(8), End: hour(10)}},
+		1: {{Start: hour(9), End: hour(10)}},
+	}
 
 	tests := []struct {
 		name       string
@@ -175,6 +191,17 @@ func TestSlots(t *testing.T) {
 			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"Asia/Tbilisi","slots":[]}` + "\n",
 		},
 		{
+			name: "booked courts are left out, and the slot with none free", catalog: &fakeCatalog{club: club, courts: courts, busy: busy},
+			path: "/clubs/1/slots?date=2026-12-18", wantStatus: http.StatusOK,
+			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"Asia/Tbilisi","slots":[` +
+				`{"start":"2026-12-18T08:00:00+04:00","end":"2026-12-18T09:00:00+04:00","courts":[{"id":1,"name":"Корт 1"}]}]}` + "\n",
+		},
+		{
+			name: "database error listing busy time", catalog: &fakeCatalog{club: club, courts: courts, busyErr: errors.New("secret detail")},
+			path: "/clubs/1/slots?date=2026-12-18", wantStatus: http.StatusInternalServerError,
+			wantBody: `{"error":"internal error"}` + "\n",
+		},
+		{
 			name: "database error listing courts", catalog: &fakeCatalog{club: club, courtsErr: errors.New("secret detail")},
 			path: "/clubs/1/slots?date=2026-12-18", wantStatus: http.StatusInternalServerError,
 			wantBody: `{"error":"internal error"}` + "\n",
@@ -209,7 +236,7 @@ func TestSlots(t *testing.T) {
 				}
 				wantCalls := 0
 				if tt.afterDB {
-					wantCalls = 1 // GetClub only, no ListCourts
+					wantCalls = 1 // GetClub only
 				}
 				if tt.catalog.calls != wantCalls {
 					t.Errorf("bad request reached the database %d times, want %d", tt.catalog.calls, wantCalls)
@@ -225,17 +252,17 @@ func TestSlots(t *testing.T) {
 					t.Errorf("500 cause %q not logged; logs: %s", want, logs.String())
 				}
 			}
-			// Both queries ask about the club in the path.
+			// All queries ask about the club in the path.
 			if tt.wantStatus == http.StatusOK {
-				if !slices.Equal(tt.catalog.ids, []int64{1, 1}) {
-					t.Errorf("queries asked about ids %v, want [1 1]", tt.catalog.ids)
+				if !slices.Equal(tt.catalog.ids, []int64{1, 1, 1}) {
+					t.Errorf("queries asked about ids %v, want [1 1 1]", tt.catalog.ids)
 				}
 			}
 		})
 	}
 }
 
-// TestSlotsQueryDeadline: a hung database must not hang the request. Both
+// TestSlotsQueryDeadline: a hung database must not hang the request. All
 // queries get a deadline about slotsTimeout after the request starts.
 func TestSlotsQueryDeadline(t *testing.T) {
 	cat := &fakeCatalog{club: store.Club{ID: 1, Schedule: availability.Schedule{Location: time.UTC, Open: 8 * time.Hour, Close: 9 * time.Hour}}}
@@ -245,13 +272,47 @@ func TestSlotsQueryDeadline(t *testing.T) {
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/clubs/1/slots?date=2026-12-18", nil))
 	end := time.Now()
-	if rec.Code != http.StatusOK || len(cat.deadlines) != 2 {
-		t.Fatalf("status %d, %d queries; want 200 and 2", rec.Code, len(cat.deadlines))
+	if rec.Code != http.StatusOK || len(cat.deadlines) != 3 {
+		t.Fatalf("status %d, %d queries; want 200 and 3", rec.Code, len(cat.deadlines))
 	}
 	// The handler sets the deadline somewhere between start and end.
 	for i, dl := range cat.deadlines {
 		if dl.Before(start.Add(slotsTimeout)) || dl.After(end.Add(slotsTimeout)) {
 			t.Errorf("query %d: deadline %v after start, want %v", i, dl.Sub(start), slotsTimeout)
+		}
+	}
+}
+
+// TestSlotsAsksForOpenHours: bookings are asked for the club's working hours on
+// that date in its own zone.
+func TestSlotsAsksForOpenHours(t *testing.T) {
+	const h, m = time.Hour, time.Minute
+	for _, tt := range []struct {
+		zone, date  string
+		open, close time.Duration
+		start, end  string
+	}{
+		{"Asia/Tbilisi", "2026-12-31", 8 * h, 24 * h, "2026-12-31T04:00:00Z", "2026-12-31T20:00:00Z"},
+		{"America/Los_Angeles", "2026-12-18", 8 * h, 23 * h, "2026-12-18T16:00:00Z", "2026-12-19T07:00:00Z"},
+		{"Europe/Prague", "2026-03-29", 8 * h, 23 * h, "2026-03-29T06:00:00Z", "2026-03-29T21:00:00Z"}, // clock change at night
+		// The next midnight does not exist: 23:59 is followed by 01:00.
+		{"America/Santiago", "2026-09-05", 8*h + 30*m, 23*h + 30*m, "2026-09-05T12:30:00Z", "2026-09-06T03:30:00Z"},
+	} {
+		loc, err := time.LoadLocation(tt.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cat := &fakeCatalog{club: store.Club{ID: 1, Schedule: availability.Schedule{Location: loc, Open: tt.open, Close: tt.close}}}
+		clock := func() time.Time {
+			day, _ := time.ParseInLocation(dateLayout, tt.date, loc)
+			return day
+		}
+		router := NewRouter(slog.New(slog.DiscardHandler), &fakePinger{}, cat, clock)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/clubs/1/slots?date="+tt.date, nil))
+		start, end := cat.during.Start.UTC().Format(time.RFC3339), cat.during.End.UTC().Format(time.RFC3339)
+		if rec.Code != http.StatusOK || start != tt.start || end != tt.end {
+			t.Errorf("%s %s: status %d, asked for %s – %s, want %s – %s", tt.zone, tt.date, rec.Code, start, end, tt.start, tt.end)
 		}
 	}
 }

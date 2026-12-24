@@ -461,3 +461,20 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Tests: 18 table cases, start exactly now, a start whose UTC date differs from the club's, bad schedules. Property test, 20 000 checks over four zones and all days of 2026: accepted if and only if the booking is 1 to 3 hours long and each hour is a slot that `FreeCourts` + `NotStarted` show within the window at that moment.
 - [agent] Mutation check: 10 mutations fail a test. "Date not in the club's zone" survived at first: the UTC case in the table had the same date in both zones, and the property test always gave the start in the club's zone. → the Los Angeles test and a random client's zone. `==` instead of `Equal` survives and is harmless here: both times are already in the same zone.
 - [agent] Real scenario on the compose DB, `BookingTime` then `CreateBooking`: tomorrow 10:00 for 2 h booked, 11:00 → time taken, 12:00 for 3 h booked; 03:00, 10:30, 22:00 for 2 h, 4 h, today 08:00, yesterday, a week ahead each refused with its own error.
+
+## 2026-12-24 — Task 2-4 brief: bookings in `GET /slots` (issue #39)
+
+- [agent] Brief: an index and `EXPLAIN ANALYZE`; PostgreSQL uses an index only if the condition is written the way the index is. Options for "bookings of the day", measured on a throwaway DB with 233,600 bookings (20 clubs, 80 courts, a year; one run each, data in memory): A plain comparisons, 5.3 ms, 2409 pages, the whole table; B `tstzrange && tstzrange` over the club's courts, 0.07 ms, 47 pages, the index of `booking_courts_no_overlap`; C comparisons with a new index `(club_id, starts_at)`, 0.84 ms, 1077 pages. Recommended B.
+- [owner] Chose B. Why: the index already exists and it works faster.
+
+## 2026-12-24 — Task 2-4: `store.ListBusy` (issue #39)
+
+- [agent] `ListBusy(ctx, clubID, during)` returns booked time by court id, one query for the whole club, cancelled bookings left out. `GET /slots` asks for the club's calendar day and passes the result to `FreeCourts`, which did not change since 1-5a. `Catalog` has a third method.
+- [agent] The day runs from midnight to midnight in the club's zone, built from the calendar and not as 24 hours: a clock-change day has 23 or 25.
+- [agent] Tests: `ListBusy` on a real PostgreSQL (bookings touching the interval from both sides are out, partly inside are in, cancelled and another club's are out, time order); handler with booked courts, a failing query, the exact day asked for in Batumi, Los Angeles and on both Prague clock changes. The tests that count queries expect 3 instead of 2. Mutation check: 11 mutations, each fails a test.
+- [agent] Real scenario with `curl` on the compose service, two courts, 08:00–12:00: court 1 booked 9–11 and court 2 booked 10–11 → 09:00 shows only court 2, 10:00 is gone; first booking cancelled → court 1 is back at 09:00 and 10:00.
+
+## 2026-12-24 — Task 2-4: Codex review of PR #40
+
+- [agent] Codex review, 1 finding, real, reproduced: the day was asked for from midnight to midnight, but in some zones the clock changes at midnight and that moment does not exist. `America/Santiago`, 2026-09-05: `time.Date` gave 23:00 as the end of the day, so a booking at 23:00 was not read and its court looked free in a 22:30–23:30 slot (the double booking itself was still impossible). Batumi has no clock changes. → bookings are asked for the club's working hours: new `Schedule.OpenHours`, taken out of `FreeSlots`, which now uses it too; `clubDay` is gone.
+- [agent] Refactoring check: old and new `FreeSlots` compared on the same inputs, six zones, every day of 2026, wrong hours included: 1314000 inputs, 1000899 of them errors, no difference. The test of the asked interval now has the Santiago case. Mutation check: a wrong date and a wrong interval each fail a test; ignoring the error of `OpenHours` survives and is harmless, because `FreeCourts` then returns the same error and the answer is the same 500. Real scenario repeated with `curl`, club 20:00–24:00, last hour booked and cancelled.

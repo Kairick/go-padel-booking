@@ -14,11 +14,12 @@ import (
 )
 
 // Catalog is what the slots handler needs from the database. It is declared
-// here, where it is used: *store.Store has both methods, so it satisfies the
+// here, where it is used: *store.Store has these methods, so it satisfies the
 // interface without knowing about it; tests pass a fake.
 type Catalog interface {
 	GetClub(ctx context.Context, id int64) (store.Club, error)
 	ListCourts(ctx context.Context, clubID int64) ([]store.Court, error)
+	ListBusy(ctx context.Context, clubID int64, during availability.Interval) (map[int64][]availability.Interval, error)
 }
 
 // dateLayout is YYYY-MM-DD. Go layouts are written as the reference time
@@ -98,16 +99,29 @@ func slots(logger *slog.Logger, catalog Catalog, now func() time.Time) http.Hand
 			return
 		}
 
-		// No bookings yet (stage 2): every court has no busy time.
+		// Bookings within the working hours: every slot below lies inside them.
+		// Not midnight to midnight: some zones change the clock at midnight, and
+		// then that moment does not exist (Codex review of PR #40).
+		hours, err := club.Schedule.OpenHours(date)
+		if err != nil {
+			// Bad hours on this date (e.g. a clock change): our data, not the client's request.
+			internalError(w, logger, "slots: open hours", err)
+			return
+		}
+		booked, err := catalog.ListBusy(ctx, clubID, hours)
+		if err != nil {
+			internalError(w, logger, "slots: list busy time", err)
+			return
+		}
+
 		busy := make([]availability.CourtBusy, len(courts))
 		names := make(map[int64]string, len(courts)) // court id → name, for lookups only
 		for i, c := range courts {
-			busy[i] = availability.CourtBusy{CourtID: c.ID}
+			busy[i] = availability.CourtBusy{CourtID: c.ID, Busy: booked[c.ID]} // no key → nil: no bookings
 			names[c.ID] = c.Name
 		}
 		free, err := availability.FreeCourts(club.Schedule, date, busy)
 		if err != nil {
-			// Bad hours on this date (e.g. a clock change): our data, not the client's request.
 			internalError(w, logger, "slots: free courts", err)
 			return
 		}
