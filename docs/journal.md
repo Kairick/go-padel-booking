@@ -407,3 +407,16 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 
 - [owner] Cancelling is final: a cancelled booking is never restored, a new one is made instead. So `updated_at` of a cancelled booking is its cancellation time. [agent] The DB does not enforce this yet; 2-7 must update only `WHERE status = 'confirmed'`, so a repeated cancel changes nothing.
 - [owner] Asked whether `UNIQUE (id, club_id, status)` and `club_id` in `booking_courts` are redundant. [agent] Both are redundant as data and needed for the checks: a foreign key must reference exactly a unique set of columns, and one `club_id` checked by two foreign keys keeps the court and the booking in one club. Kept; the comments in the migration now say so.
+
+## 2026-12-24 — Task 2-2 brief: create a booking (issue #33)
+
+- [agent] Brief: a booking is two inserts, so a transaction is needed (↔ `with session.begin():` in SQLAlchemy); Go has no exceptions, the rollback must be arranged for every `return err`. Options: A by hand (`Begin`, `defer Rollback`, `Commit`), B `pgx.BeginFunc`, C one SQL query with `WITH`. Recommended B.
+- [owner] Chose A. Why: wants to see what it looks like.
+- [agent → owner] Opening hours, slot grid and date window become a separate task 2-2b (pure function), before `POST`. [owner] Agreed.
+
+## 2026-12-24 — Task 2-2: `store.CreateBooking` (issue #33)
+
+- [agent] `CreateBooking(ctx, clubID, courtID, start, end)` returns the booking id. DB errors become ours by constraint name: `booking_courts_no_overlap` → `ErrTimeTaken`; unknown club, unknown court, court of another club → `ErrNotFound`; anything else is returned as it is, wrapped.
+- [agent] Tests on a real PostgreSQL: the written rows; five refusals, each also checks that no row stays in `bookings` and no connection is held from the pool. Mutation check, each fails a test: no rollback, no commit, first insert outside the transaction, each of the three error mappings removed, wrong start time.
+- [agent] Real scenario on the compose DB (throwaway program): 10–12 booked, 11–12 → time taken, 12–13 booked, unknown court → not found.
+- [agent] **Finding, not fixed here:** 20 parallel requests for the same time, 30 rounds: exactly one booking in every round, so the rule holds, but some losers get `40P01 deadlock detected` instead of `ErrTimeTaken` (19 of 600), and the 30 rounds took 18 s. With an exclusion constraint PostgreSQL inserts the row first and checks for conflicts after, so two transactions can wait for each other until `deadlock_timeout` (1 s). The 2-1 brief did not mention this. Measured with the test container, counts by result, successes per round, time: as is `RACE map[40P01:19 ErrTimeTaken:551 ok:30] map[1:30] 18.187406792s`; court row locked first (`FOR NO KEY UPDATE`) `RACE map[ErrTimeTaken:570 ok:30] map[1:30] 356.062792ms`. The choice of a fix belongs to 2-3 (parallel requests), before `POST`.
