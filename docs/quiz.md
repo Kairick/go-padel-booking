@@ -349,3 +349,16 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
 3. Batumi 09:00:00 exactly: is the 09:00–10:00 slot in the answer? At 08:59:59? (where to look: `window.go`, `NotStarted`)
    - [owner] At 09:00 no, at 08:59 yes.
    - [agent] Right. `Start.After(now)` is strict: at 09:00:00 start == now, not after, so the slot counts as started and is hidden; at 08:59:59 it is still ahead. Covered by "after the last slot started: empty list" (now = 09:00).
+
+## 2026-12-24 — Task 2-1: bookings tables, no double booking
+
+1. Court 1 is booked 10:00–12:00. Do bookings of court 1 for 12:00–13:00 and for 09:00–11:00 go in, and why? (where to look: `000002_create_bookings.up.sql`, `booking_courts_no_overlap`)
+   - [owner] One goes in, the other does not, by our logic; in the migration the check goes by the index.
+   - [agent] Right, without naming which: 12:00–13:00 goes in, 09:00–11:00 is rejected (23P01), they share 10:00–11:00. The detail behind it: `tstzrange` is `[start, end)`, the end is not included, so 12:00 belongs only to the next booking. The exclusion constraint does use a GiST index to find overlapping rows.
+2. One booking takes courts 1 and 2; one `UPDATE bookings SET status = 'cancelled'`. What happens to the rows in `booking_courts`, and who changes them? (where to look: `booking_courts_booking_fk`)
+   - [owner] We added on update cascade.
+   - [agent] Right mechanism; the result: both rows become `cancelled`, written by the DB in the same transaction, so both courts are free at once.
+3. `WHERE (status <> 'cancelled')` is removed. What breaks for clients? (where to look: the last line of the constraint)
+   - [owner] Cancelled bookings will not free the slots, they will count as taken.
+   - [agent] Right: the time of a cancelled booking could never be sold again.
+- [owner] Question: such checks usually go in code; in the DB they are not visible from the code, in code only they can be broken and the data goes bad. Which is better? [agent] Both, with different jobs: the DB holds what must never be broken, above all under parallel requests (a check in code alone is a race); the code checks input and rules that need context (opening hours, grid, date window) and turns DB errors into clear answers. Visibility: in 2-2 the code names the constraint and maps it to its own error, and tests name the rule.
