@@ -103,6 +103,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
 - Property-based tests: `pgregory.net/rapid` (journal 2026-12-16, 1-1)
 - Migrations: golang-migrate v4.20.1 as the `migrate/migrate` image in compose; plain SQL, up + down file,
   explicit `BEGIN`/`COMMIT` (journal 2026-12-17, 1-3)
+- No double booking: exclusion constraint `booking_courts_no_overlap` in the DB (`btree_gist`), error `23P01`
+  (journal 2026-12-24, 2-1)
 - Queries: plain SQL through pgx, `Scan` by hand, package `internal/store` (journal 2026-12-17, 1-4)
 - DB tests: testcontainers-go, one PostgreSQL container per test package (`TestMain`) (journal 2026-12-17, 1-4)
 - IaC: Terraform 1.17.3 (hashicorp tap)

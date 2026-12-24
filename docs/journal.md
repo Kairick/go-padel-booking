@@ -380,3 +380,20 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
   5. The comment promised an exact day count, but `Time.Sub` saturates at ~292 years: 2026-12-18 → 9999-12-31 gave 106751 days (checked); the result was still right. → `CheckDate` compares dates instead of dividing: today and the date at UTC midnight, `day.Before(today)`, `day.After(today.AddDate(0, 0, 6))`; `daysBetween` removed.
 - [agent] After the rewrite one mutation survived: local midnights plus six 24-hour steps. It is wrong only in autumn (the night of 25 October 2026 in Prague has 25 hours, so the 26th, today + 6, is rejected) and the tests had only the spring week. → autumn Prague case; the mutation now fails it. The journal entry of 1-5c above claimed "24-hour periods instead of calendar days" was caught; that was a different mutation (of the old division code).
 - [agent] All 10 mutations of the window, the filter and the handler fail a test. `make vet test lint` green.
+
+## 2026-12-24 — Stage 2 plan and task 2-1 brief: no double booking (issue #31)
+
+- [agent → owner] Stage 2 split: 2-1 tables and the double-booking rule in the DB, 2-2 create a booking in `internal/store`, 2-3 invariant check (property-based + parallel requests), 2-4 bookings in `GET /slots`, 2-5 `POST` booking, 2-6 idempotency key, 2-7 cancel.
+- [agent] Brief: check-then-insert is a race, and a lock inside one process does not help with several copies of the service. Options: A `SELECT … FOR UPDATE` on the court row, B `UNIQUE (court_id, starts_at)`, C exclusion constraint on court + time range. Checked on PostgreSQL 19: B accepts 10:30–11:30 next to 10:00–11:00, C rejects it (23P01) and accepts back-to-back time. Recommended C.
+- [owner] Asked how A locks two slots of one court, and whether others are then blocked from the court at any time. [agent] A slot has no row, so the lock is on the court row and one lock covers any number of slots; it lasts until `COMMIT`, others wait and are not refused.
+- [owner] What a booking is: several hours in a row in one booking, ideally on two courts of one club at once.
+- [owner] Chose C. Why: all checks are in the database, no need to check in code. [agent → owner] Two tables: `bookings` and `booking_courts`, one row per court.
+- [owner] Cancelling marks the booking, rows stay. [owner] Own proposal instead of the agent's `cancelled_at`: a `status` column plus `updated_at`. It also fits stage 4 (held, expired).
+
+## 2026-12-24 — Task 2-1: bookings tables (issue #31)
+
+- [agent] Migration `000002_create_bookings`. The exclusion constraint sees only its own table, so `status` is copied to `booking_courts` and kept equal by a composite foreign key with `ON UPDATE CASCADE`: cancelling is one `UPDATE` of `bookings`. `club_id` is copied the same way, and a second composite foreign key makes the DB reject a court of another club.
+- [agent] Decisions not in the brief: `btree_gist` extension (needed for `court_id WITH =`); end after start (an empty range overlaps nothing and would slip past the constraint); whole hours; the constraint skips only `cancelled`, so a future status occupies the court unless the constraint is changed (stage 4: `expired`). `updated_at` is not automatic: every `UPDATE` must set it.
+- [agent] Not checked by the DB: opening hours and the slot grid, a booking without courts, the same time on all courts of a booking (code, 2-2). "Who booked" has no column yet: decided before 2-5.
+- [agent] Tests with plain SQL on a real PostgreSQL: 10 cases against a 10:00–12:00 booking, a court of another club, cancelling a two-court booking frees both courts and it cannot be confirmed again once the time is resold. Mutation check, each fails a test: no `WHERE`, no court, closed range, start only, foreign key without the club, no cascade, no end check, no whole-hours check.
+- [agent] Real scenario on the compose DB: up → version 2, down 1 → version 1, up; two courts booked 10–12, then 11–12 on court 2 → 23P01; first cancelled → both rows `cancelled`, the second booking goes in (rolled back afterwards). `/ready` 200. `make vet test lint` green.
