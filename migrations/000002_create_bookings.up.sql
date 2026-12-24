@@ -15,7 +15,8 @@ CREATE TABLE bookings (
     created_at timestamptz NOT NULL DEFAULT now(),
     -- Not automatic: every UPDATE must set it.
     updated_at timestamptz NOT NULL DEFAULT now(),
-    -- Target for the foreign key of booking_courts.
+    -- id alone is already unique, but the foreign key of booking_courts needs
+    -- a UNIQUE on exactly the columns it references.
     CONSTRAINT bookings_id_club_status_unique UNIQUE (id, club_id, status)
 );
 
@@ -23,8 +24,10 @@ CREATE TABLE bookings (
 CREATE TABLE booking_courts (
     booking_id bigint NOT NULL,
     court_id   bigint NOT NULL,
-    -- Copies from bookings, kept equal by the foreign key: a constraint sees only its own table.
+    -- Not needed to find the club (courts has it): both foreign keys below check
+    -- this one value, so the court and the booking must be of the same club.
     club_id    bigint NOT NULL,
+    -- Copy of bookings.status for the exclusion constraint, which sees only its own table.
     status     text NOT NULL,
     starts_at  timestamptz NOT NULL,
     ends_at    timestamptz NOT NULL,

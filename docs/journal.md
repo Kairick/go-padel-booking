@@ -402,3 +402,8 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 
 - [agent] Codex review, 1 finding, real, reproduced with a failing test first: the whole-hours check cast the duration to `bigint`, which rounds, so 1 h 0.4 s passed and would then block a booking starting right after. → the exact `numeric` value is checked, no cast; test case added. The same cast in `clubs_whole_slots` is safe: `clubs_whole_minutes` rejects seconds there.
 - [agent] The migration file was edited, not followed by `000003`: it is not merged; the local compose DB was rolled back and migrated again.
+
+## 2026-12-24 — Task 2-1: owner's diff review of PR #32
+
+- [owner] Cancelling is final: a cancelled booking is never restored, a new one is made instead. So `updated_at` of a cancelled booking is its cancellation time. [agent] The DB does not enforce this yet; 2-7 must update only `WHERE status = 'confirmed'`, so a repeated cancel changes nothing.
+- [owner] Asked whether `UNIQUE (id, club_id, status)` and `club_id` in `booking_courts` are redundant. [agent] Both are redundant as data and needed for the checks: a foreign key must reference exactly a unique set of columns, and one `club_id` checked by two foreign keys keeps the court and the booking in one club. Kept; the comments in the migration now say so.
