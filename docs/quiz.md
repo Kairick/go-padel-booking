@@ -362,3 +362,16 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
    - [owner] Cancelled bookings will not free the slots, they will count as taken.
    - [agent] Right: the time of a cancelled booking could never be sold again.
 - [owner] Question: such checks usually go in code; in the DB they are not visible from the code, in code only they can be broken and the data goes bad. Which is better? [agent] Both, with different jobs: the DB holds what must never be broken, above all under parallel requests (a check in code alone is a race); the code checks input and rules that need context (opening hours, grid, date window) and turns DB errors into clear answers. Visibility: in 2-2 the code names the constraint and maps it to its own error, and tests name the rule.
+
+## 2026-12-24 — Task 2-2: `store.CreateBooking`, a transaction by hand
+
+1. The first insert is done, the second says "time taken", the function returns. What happens to the row in `bookings`, and which line is responsible? (where to look: `bookings.go`, `defer`)
+   - [owner] `defer` is responsible, it always runs after leaving the function. It does not run only if there was a problem taking a connection from the pool.
+   - [agent] Right, including the exception: when `Begin` fails, the function returns before the `defer` line, so nothing is registered (and there is nothing to undo). The row in `bookings` is undone by `ROLLBACK`.
+2. The first insert goes through `s.pool` instead of `tx`. What is in the DB after a "time taken"? (where to look: the comment above the first insert)
+   - [owner] A separate connection will be taken, outside this transaction.
+   - [agent] Right cause; the result: that insert is committed at once by itself, `Rollback` does not touch it, so a booking without a court stays in the DB. The test compares the number of bookings before and after for this.
+3. `Commit` is forgotten, the function ends with `return id, nil`. What does the caller get, what is in the DB? (where to look: `defer`, `Commit`)
+   - [owner] The DB is empty, the rollback from `defer` undoes everything; probably 0 is returned.
+   - [agent] DB part right. Not 0: `id` was already filled by `Scan`, so the caller gets a real-looking id and `nil`, that is "booked", for a booking that does not exist. The rolled-back id is not reused, ids may have gaps.
+- [owner] Diff question: does `id` not set itself, and what status do we pass? [agent] Neither is passed: only `club_id` goes in, `RETURNING` gives back what the DB wrote (identity, `DEFAULT 'confirmed'`), `Scan` puts it into the variables in column order. Both are needed for the second insert.
