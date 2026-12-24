@@ -447,3 +447,17 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
   1. The property test took "overlaps" for "is the same": a booking stored an hour longer than asked could pass. → accepted requests must not overlap each other and each must have its exact row in the DB.
   2. If the code locked every court of the club, the "other court" call would wait for a row the test itself holds and hang until the global timeout. → that call has its own 5 s deadline.
 - [agent] Mutation check, each fails a test: a booking stored an hour longer, all courts of the club locked (now fails after the deadline instead of hanging), no lock.
+
+## 2026-12-24 — Task 2-2b brief: the time of a booking (issue #37)
+
+- [agent] Brief: one source of truth, `GET /slots` and `POST` must follow the same rules. Options for the check: A look the time up in the grid of `FreeSlots`, B separate conditions (after opening, before closing, whole hours from opening). Options for the input: A start and number of hours, B start and end. Recommended A and A, 3 hours at most.
+- [owner] Check: A. Why: looks simpler. [owner] Input: A. Why: we compute the end ourselves anyway.
+- [owner] At most 3 hours per booking for now. Why: hard to imagine someone booking the whole day, but in theory it can happen and would paralyse the day.
+- [agent] Known gap: two bookings in a row get around the limit; it can be closed only when bookings have an owner.
+
+## 2026-12-24 — Task 2-2b: `availability.BookingTime` (issue #37)
+
+- [agent] `BookingTime(schedule, start, hours, now)` returns the interval for `store.CreateBooking`. Client's mistakes have their own errors: 1 to 3 hours, already started, no slot starts at this time, ends after closing, plus the two of `CheckDate`; any other error means a bad schedule on that date. The start is moved to the club's zone first, so its date is the club's date.
+- [agent] Tests: 18 table cases, start exactly now, a start whose UTC date differs from the club's, bad schedules. Property test, 20 000 checks over four zones and all days of 2026: accepted if and only if the booking is 1 to 3 hours long and each hour is a slot that `FreeCourts` + `NotStarted` show within the window at that moment.
+- [agent] Mutation check: 10 mutations fail a test. "Date not in the club's zone" survived at first: the UTC case in the table had the same date in both zones, and the property test always gave the start in the club's zone. → the Los Angeles test and a random client's zone. `==` instead of `Equal` survives and is harmless here: both times are already in the same zone.
+- [agent] Real scenario on the compose DB, `BookingTime` then `CreateBooking`: tomorrow 10:00 for 2 h booked, 11:00 → time taken, 12:00 for 3 h booked; 03:00, 10:30, 22:00 for 2 h, 4 h, today 08:00, yesterday, a week ahead each refused with its own error.
