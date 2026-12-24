@@ -388,3 +388,17 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
    - [owner] First did not understand which lock and what is removed (the question did not separate the two mechanisms). After the explanation: all 20 go in, there is no check in the code.
    - [agent] Right, with a hint. The lock only orders the requests, the constraint refuses. Checked with a weakened constraint: 20 bookings in every round.
 - [owner] Diff questions: is `wg.Go` the goroutine, do results go into the error list, what is `make`? [agent] The `go` keyword creates a goroutine (↔ `asyncio.create_task`), `wg.Go` wraps it with the counter; a goroutine returns nothing, so each writes to its own cell `errs[i]`; `make([]error, n)` ↔ `[None] * n`.
+
+## 2026-12-24 — Task 2-2b: `availability.BookingTime`
+
+Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
+
+1. Request: tomorrow 22:00 for 2 hours. What are `first` and `last`, on which line does the function return? (where to look: `booking.go`, from `slices.IndexFunc`)
+   - [owner] `first` is 22, `last` = 22 + 2 - 1 = 23, returns at the `last >= len(grid)` check.
+   - [agent] The formula and the exit are right, the numbers are not: `first` is the slot's number in the list, not the hour. 08:00 is number 0, so 22:00 is 14 and `last` is 15; 15 >= 15 → `ErrPastClosing`.
+2. The club changes its hours to 08:30–22:30. What does the function answer to "tomorrow 10:00, 1 hour", does the code change? (where to look: `FreeSlots` call and the search in the grid)
+   - [owner] We cannot change a club's hours yet; does not know; there seems to be nothing in the code about ending on the half hour.
+   - [agent] Right that there is no API for it, but the hours are data: a row in `clubs`, and 08:30–22:30 is allowed (whole hours between them, tested since 1-3). The grid starts at opening: 08:30, 09:30, 10:30…, so 10:00 is not a slot start → `ErrNotSlotStart`. No code change, that is the point of using the grid.
+3. `BookingTime` gives no error, `CreateBooking` right after it says "time taken". Is it a bug? (where to look: the comment of `BookingTime`)
+   - [owner] Someone else managed to book it; `CreateBooking` looks at what is in the DB, it knows nothing about `BookingTime`.
+   - [agent] Right, not a bug: `BookingTime` checks the club's rules and does not look at bookings at all, so the time could also have been taken long before.
