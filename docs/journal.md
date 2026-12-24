@@ -440,3 +440,10 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Tests: 10 rounds of 20 parallel requests (one booking, 19 `ErrTimeTaken`, no other errors); property test, 2–12 random requests on two courts at once (the DB holds exactly the accepted ones, no overlaps, every refused one overlaps an accepted one); a held court row makes `CreateBooking` wait, another court does not. Store tests repeated 8 times with `-race`, green.
 - [agent] The last test was added after a mutation check: without the lock the 20-request test failed only 3 times out of 4, deadlocks do not happen in every run. The new test failed 5 out of 5. Other mutations, each fails a test: no club filter, all courts of the club locked, no rollback (the run hangs until its timeout), no `wg.Wait()` (every request looks booked), weakened constraint.
 - [agent] Real scenario on the compose DB: 30 rounds of 20 parallel requests, each round 1 booked and 19 "time taken", 0.44 s in total.
+
+## 2026-12-24 — Task 2-3: Codex review of PR #36
+
+- [agent] Codex review: no defect in the lock; 2 findings about the tests, both real and fixed:
+  1. The property test took "overlaps" for "is the same": a booking stored an hour longer than asked could pass. → accepted requests must not overlap each other and each must have its exact row in the DB.
+  2. If the code locked every court of the club, the "other court" call would wait for a row the test itself holds and hang until the global timeout. → that call has its own 5 s deadline.
+- [agent] Mutation check, each fails a test: a booking stored an hour longer, all courts of the club locked (now fails after the deadline instead of hanging), no lock.

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +18,10 @@ type request struct {
 
 func (a request) overlaps(b request) bool {
 	return a.court == b.court && a.start.Before(b.end) && b.start.Before(a.end)
+}
+
+func (a request) equal(b request) bool {
+	return a.court == b.court && a.start.Equal(b.start) && a.end.Equal(b.end)
 }
 
 // bookAll sends all requests at once, each in its own goroutine, and returns
@@ -74,12 +79,15 @@ func TestCreateBookingWaitsForCourt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := testStore.CreateBooking(context.Background(), club, free, at(10, 0), at(11, 0)); err != nil {
-		t.Errorf("other court: %v", err)
+	// Its own deadline: if it did wait for the held row, the test would hang.
+	freeCtx, cancelFree := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelFree()
+	if _, err := testStore.CreateBooking(freeCtx, club, free, at(10, 0), at(11, 0)); err != nil {
+		t.Fatalf("other court: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	_, err = testStore.CreateBooking(ctx, club, held, at(10, 0), at(11, 0))
+	heldCtx, cancelHeld := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancelHeld()
+	_, err = testStore.CreateBooking(heldCtx, club, held, at(10, 0), at(11, 0))
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("held court: got %v, want to wait until the deadline", err)
 	}
@@ -113,9 +121,14 @@ func TestParallelBookingsProperties(t *testing.T) {
 		if len(stored) != len(accepted) {
 			rt.Fatalf("%d accepted, %d in the DB", len(accepted), len(stored))
 		}
+		// Accepted requests do not overlap, so they are all different; each has its
+		// exact row and the counts are equal: the DB holds them and nothing else.
 		for _, a := range accepted {
-			if countOverlaps(a, stored) != 1 { // only itself
-				rt.Fatalf("accepted %v: overlaps another booking or is not in the DB: %v", a, stored)
+			if countOverlaps(a, accepted) != 1 { // only itself
+				rt.Fatalf("accepted %v overlaps another accepted one: %v", a, accepted)
+			}
+			if !slices.ContainsFunc(stored, a.equal) {
+				rt.Fatalf("accepted %v is not in the DB as it is: %v", a, stored)
 			}
 		}
 		for _, r := range refused {
