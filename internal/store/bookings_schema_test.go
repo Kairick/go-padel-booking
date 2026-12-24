@@ -74,6 +74,7 @@ func TestBookingCourtsRules(t *testing.T) {
 		{"same time, other court", true, at(10, 0), at(12, 0), ""},
 		{"empty", false, at(15, 0), at(15, 0), "booking_courts_ends_after_starts"},
 		{"90 minutes", false, at(15, 0), at(16, 30), "booking_courts_whole_hours"},
+		{"an hour and 0.4 s", false, at(15, 0), at(16, 0).Add(400 * time.Millisecond), "booking_courts_whole_hours"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

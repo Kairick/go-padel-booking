@@ -397,3 +397,8 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Not checked by the DB: opening hours and the slot grid, a booking without courts, the same time on all courts of a booking (code, 2-2). "Who booked" has no column yet: decided before 2-5.
 - [agent] Tests with plain SQL on a real PostgreSQL: 10 cases against a 10:00–12:00 booking, a court of another club, cancelling a two-court booking frees both courts and it cannot be confirmed again once the time is resold. Mutation check, each fails a test: no `WHERE`, no court, closed range, start only, foreign key without the club, no cascade, no end check, no whole-hours check.
 - [agent] Real scenario on the compose DB: up → version 2, down 1 → version 1, up; two courts booked 10–12, then 11–12 on court 2 → 23P01; first cancelled → both rows `cancelled`, the second booking goes in (rolled back afterwards). `/ready` 200. `make vet test lint` green.
+
+## 2026-12-24 — Task 2-1: Codex review of PR #32
+
+- [agent] Codex review, 1 finding, real, reproduced with a failing test first: the whole-hours check cast the duration to `bigint`, which rounds, so 1 h 0.4 s passed and would then block a booking starting right after. → the exact `numeric` value is checked, no cast; test case added. The same cast in `clubs_whole_slots` is safe: `clubs_whole_minutes` rejects seconds there.
+- [agent] The migration file was edited, not followed by `000003`: it is not merged; the local compose DB was rolled back and migrated again.

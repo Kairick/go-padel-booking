@@ -38,7 +38,7 @@ CREATE TABLE booking_courts (
     -- An empty range overlaps nothing, so start = end would slip past the constraint below.
     CONSTRAINT booking_courts_ends_after_starts CHECK (ends_at > starts_at),
     CONSTRAINT booking_courts_whole_hours
-        CHECK (extract(epoch FROM ends_at - starts_at)::bigint % 3600 = 0),
+        CHECK (extract(epoch FROM ends_at - starts_at) % 3600 = 0),
     -- No double booking: no two rows with the same court and overlapping time.
     -- tstzrange is [start, end), so 10-11 and 11-12 do not overlap.
     CONSTRAINT booking_courts_no_overlap EXCLUDE USING gist (
