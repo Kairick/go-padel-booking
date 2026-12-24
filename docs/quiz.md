@@ -375,3 +375,16 @@ PR comments [owner] (answered in the PR): import path of our own `internal` pack
    - [owner] The DB is empty, the rollback from `defer` undoes everything; probably 0 is returned.
    - [agent] DB part right. Not 0: `id` was already filled by `Scan`, so the caller gets a real-looking id and `nil`, that is "booked", for a booking that does not exist. The rolled-back id is not reused, ids may have gaps.
 - [owner] Diff question: does `id` not set itself, and what status do we pass? [agent] Neither is passed: only `club_id` goes in, `RETURNING` gives back what the DB wrote (identity, `DEFAULT 'confirmed'`), `Scan` puts it into the variables in column order. Both are needed for the second insert.
+
+## 2026-12-24 — Task 2-3: parallel bookings, goroutines
+
+1. At the same moment: court 1 at 10:00, court 1 at 18:00, court 2 at 10:00. Who waits for whom, how does each end? (where to look: `bookings.go`, the court lock)
+   - [owner] Nobody waits, one of the bookings comes back with "time taken", whichever is slower. Then: misread the question as the same court at 10:00 twice.
+   - [agent] For the question as read, the outcome is right: one booked, one "time taken". As asked: all three are booked, no time overlaps. In both cases the two requests for court 1 do wait: the lock is on the court row, so its bookings queue for any time; court 2 does not wait. Waiting is not a refusal.
+2. `wg.Wait()` is removed from `bookAll`. What is in `errs`, and what does the test decide? (where to look: `bookings_parallel_test.go`, `bookAll`)
+   - [owner] Nothing in `errs`, or a couple of the first results at most: we do not wait for all goroutines.
+   - [agent] Right. The detail: `errs` is not empty, `make` created 20 cells, all `nil`, and `nil` means "booked". Checked: the test fails with `20 bookings, want 1`.
+3. The lock stays, the exclusion constraint is removed from the DB. How many of 20 requests for one time go in? (where to look: `bookings.go`, from the lock to `Commit`)
+   - [owner] First did not understand which lock and what is removed (the question did not separate the two mechanisms). After the explanation: all 20 go in, there is no check in the code.
+   - [agent] Right, with a hint. The lock only orders the requests, the constraint refuses. Checked with a weakened constraint: 20 bookings in every round.
+- [owner] Diff questions: is `wg.Go` the goroutine, do results go into the error list, what is `make`? [agent] The `go` keyword creates a goroutine (↔ `asyncio.create_task`), `wg.Go` wraps it with the counter; a goroutine returns nothing, so each writes to its own cell `errs[i]`; `make([]error, n)` ↔ `[None] * n`.
