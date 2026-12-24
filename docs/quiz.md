@@ -402,3 +402,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. `BookingTime` gives no error, `CreateBooking` right after it says "time taken". Is it a bug? (where to look: the comment of `BookingTime`)
    - [owner] Someone else managed to book it; `CreateBooking` looks at what is in the DB, it knows nothing about `BookingTime`.
    - [agent] Right, not a bug: `BookingTime` checks the club's rules and does not look at bookings at all, so the time could also have been taken long before.
+
+## 2026-12-24 — Task 2-4: bookings in `GET /slots`
+
+1. Busy time is asked for 08:00–23:00. Are the bookings 07:00–08:00 and 22:00–24:00 in the answer? (where to look: `bookings.go`, the `&&` condition in `ListBusy`)
+   - [owner] No, they are not within these slots.
+   - [agent] Half. 07:00–08:00 is out: it ends exactly when the interval starts, and the end is not included. 22:00–24:00 is in: `&&` means "overlaps", not "lies inside", and they share 22:00–23:00. Otherwise the 22:00 slot would look free. It comes back with its full time, 22:00–24:00. Covered by `TestListBusy` (08–11 and 19–22 asked for 10–20).
+2. Court 3 has no bookings. What does `booked[c.ID]` give, what does the client see? (where to look: `slots.go`, building `busy`)
+   - [owner] `booked` is empty, all slots come back.
+   - [agent] Right: a missing key gives `nil`, an empty list, no panic; court 3 is shown in every slot.
+3. A client saw a free court at 10:00 and books it a minute later. Is success guaranteed? (where to look: tasks 2-1 and 2-3)
+   - [owner] Not guaranteed: the check is in the database, for each separate request.
+   - [agent] Right: `GET /slots` is a snapshot, it holds nothing for the client. Someone may book within that minute, then the answer is "time taken".
