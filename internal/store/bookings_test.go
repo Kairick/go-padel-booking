@@ -40,6 +40,12 @@ func TestCreateBookingRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	other := insertClub(t, "Busy", "Asia/Tbilisi", "08:00", "22:00")
+	foreignBusy := insertCourt(t, other, "Court 1")
+	if _, err := testStore.CreateBooking(context.Background(), other, foreignBusy, at(15, 0), at(16, 0)); err != nil {
+		t.Fatal(err)
+	}
+
 	errOther := errors.New("neither ErrTimeTaken nor ErrNotFound")
 	tests := []struct {
 		name        string
@@ -50,6 +56,7 @@ func TestCreateBookingRefused(t *testing.T) {
 		{"time taken", club, court, at(11, 0), at(13, 0), ErrTimeTaken},
 		{"no such court", club, -1, at(15, 0), at(16, 0), ErrNotFound},
 		{"court of another club", club, foreign, at(15, 0), at(16, 0), ErrNotFound},
+		{"court of another club, busy there", club, foreignBusy, at(15, 0), at(16, 0), ErrNotFound},
 		{"no such club", -1, court, at(15, 0), at(16, 0), ErrNotFound},
 		{"90 minutes", club, court, at(15, 0), at(16, 30), errOther},
 	}

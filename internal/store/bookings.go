@@ -25,6 +25,8 @@ func (s *Store) CreateBooking(ctx context.Context, clubID, courtID int64, start,
 	}
 	// Runs on every return: undoes the inserts and gives the connection back.
 	// After a successful Commit it does nothing (returns ErrTxClosed, ignored).
+	// If ctx is already cancelled, pgx closes the connection instead, and the
+	// server rolls back by itself.
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	// Both queries go through tx, not s.pool: the pool would run them on another
@@ -37,12 +39,17 @@ func (s *Store) CreateBooking(ctx context.Context, clubID, courtID int64, start,
 	if err != nil {
 		return 0, fmt.Errorf("create booking: club %d: %w", clubID, bookingError(err))
 	}
-	_, err = tx.Exec(ctx,
+	// The court is looked up in this club: a court of another club gives no row,
+	// so the answer does not depend on that club's bookings.
+	tag, err := tx.Exec(ctx,
 		`INSERT INTO booking_courts (booking_id, court_id, club_id, status, starts_at, ends_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
+		 SELECT $1, id, club_id, $4, $5, $6 FROM courts WHERE id = $2 AND club_id = $3`,
 		id, courtID, clubID, status, start, end)
 	if err != nil {
 		return 0, fmt.Errorf("create booking: club %d, court %d: %w", clubID, courtID, bookingError(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return 0, fmt.Errorf("create booking: club %d, court %d: %w", clubID, courtID, ErrNotFound)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -61,7 +68,7 @@ func bookingError(err error) error {
 	switch pgErr.ConstraintName {
 	case "booking_courts_no_overlap":
 		return ErrTimeTaken
-	case "bookings_club_id_fkey", "booking_courts_court_fk":
+	case "bookings_club_id_fkey":
 		return ErrNotFound
 	}
 	return err
