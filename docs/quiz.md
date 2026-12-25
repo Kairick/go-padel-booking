@@ -440,3 +440,16 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
    - [owner] 409, and she understands that the booking was already made.
    - [agent] 409 is right. But the text is the same as when somebody else took the time, so she cannot tell and may book another time: two bookings. This is what the idempotency key of 2-6 is for.
 - [owner] Surprised that most of the code is error handling, very unusual. [agent] In Python the same outcomes exist, but they are hidden in exceptions, pydantic and FastAPI's handlers; in Go each is a visible `if err != nil`.
+
+## 2026-12-25 — Task 2-6: idempotency key
+
+1. Anna booked 10:00, the answer was lost, the repeat is sent at 10:01. What does she get? And if the look-up by key came after `BookingTime`? (where to look: `createBooking`, from the first `BookingByKey` to `BookingTime`)
+   - [owner] 201 and the booking. If it came after, an error that the time is already taken.
+   - [agent] The first part is right. In the second it is an error, but another one: 400 "this time has already started". `BookingTime` compares with the clock and does not look at bookings, and "taken" comes only from `CreateBooking`, which is not reached.
+2. Anna got 409, a minute later Boris cancels, and her app repeats the request with the same key. What happens? (where to look: `CreateBooking`, from the deferred `Rollback` to the second `INSERT`; `TestIdempotencyKey`)
+   - [owner] 201: cancelled bookings are not looked at; the unique constraint does not matter, Boris is another user.
+   - [agent] Right. The missing half: why Anna's own key is free. Her first request did insert a row with the key into `bookings`, but the second `INSERT` failed and the `Rollback` removed that row with its key.
+3. The app makes a new key for every attempt. The answer is lost, it repeats. What does Anna get, does the protection help? (where to look: the brief)
+   - [owner] It does not help, 409, the slot is taken.
+   - [agent] Right: for the server a new key is a new intention. The key works only if the client keeps it for the repeat.
+- [owner] Asked whether `NewBooking` can be built in the handler and passed to `CreateBooking`, and whether the structure is called `id`. [agent] It is built right in the argument of the call, without a name; `id` is the result, the number of the booking; inside the function the structure is `req`.
