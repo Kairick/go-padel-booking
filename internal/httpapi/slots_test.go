@@ -94,7 +94,7 @@ func TestSlots(t *testing.T) {
 	// 08:00–10:00 in Batumi: two slots. Courts come in the order ListCourts gives.
 	club := store.Club{ID: 1, Name: "Batumi Padel", Schedule: availability.Schedule{
 		Location: tbilisi, Open: 8 * time.Hour, Close: 10 * time.Hour,
-	}}
+	}, PerHour: &store.Money{Amount: 40, Currency: "GEL"}}
 	courts := []store.Court{{ID: 2, ClubID: 1, Name: "Корт 2"}, {ID: 1, ClubID: 1, Name: "Корт 1"}}
 	prague, err := time.LoadLocation("Europe/Prague")
 	if err != nil {
@@ -132,14 +132,14 @@ func TestSlots(t *testing.T) {
 		{
 			name: "free slots with courts", catalog: &fakeCatalog{club: club, courts: courts},
 			path: "/clubs/1/slots?date=2026-12-18", wantStatus: http.StatusOK,
-			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"Asia/Tbilisi","slots":[` +
+			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"Asia/Tbilisi","price_per_hour":{"amount":40,"currency":"GEL"},"slots":[` +
 				`{"start":"2026-12-18T08:00:00+04:00","end":"2026-12-18T09:00:00+04:00","courts":[{"id":2,"name":"Корт 2"},{"id":1,"name":"Корт 1"}]},` +
 				`{"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T10:00:00+04:00","courts":[{"id":2,"name":"Корт 2"},{"id":1,"name":"Корт 1"}]}]}` + "\n",
 		},
 		{
 			name: "club without courts", catalog: &fakeCatalog{club: club},
 			path: "/clubs/1/slots?date=2026-12-18", wantStatus: http.StatusOK,
-			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"Asia/Tbilisi","slots":[]}` + "\n",
+			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"Asia/Tbilisi","price_per_hour":{"amount":40,"currency":"GEL"},"slots":[]}` + "\n",
 		},
 		{name: "id not a number", catalog: &fakeCatalog{club: club}, path: "/clubs/abc/slots?date=2026-12-18", wantStatus: http.StatusBadRequest},
 		{name: "id zero", catalog: &fakeCatalog{club: club}, path: "/clubs/0/slots?date=2026-12-18", wantStatus: http.StatusBadRequest},
@@ -181,7 +181,7 @@ func TestSlots(t *testing.T) {
 		{
 			name: "today + 6: the whole day", catalog: &fakeCatalog{club: club, courts: courts},
 			path: "/clubs/1/slots?date=2026-12-24", wantStatus: http.StatusOK,
-			wantBody: `{"club_id":1,"date":"2026-12-24","timezone":"Asia/Tbilisi","slots":[` +
+			wantBody: `{"club_id":1,"date":"2026-12-24","timezone":"Asia/Tbilisi","price_per_hour":{"amount":40,"currency":"GEL"},"slots":[` +
 				`{"start":"2026-12-24T08:00:00+04:00","end":"2026-12-24T09:00:00+04:00","courts":[{"id":2,"name":"Корт 2"},{"id":1,"name":"Корт 1"}]},` +
 				`{"start":"2026-12-24T09:00:00+04:00","end":"2026-12-24T10:00:00+04:00","courts":[{"id":2,"name":"Корт 2"},{"id":1,"name":"Корт 1"}]}]}` + "\n",
 		},
@@ -190,7 +190,7 @@ func TestSlots(t *testing.T) {
 			// the 18th is still the 17th there).
 			name: "club west of UTC", catalog: &fakeCatalog{club: laClub, courts: courts[:1]},
 			path: "/clubs/1/slots?date=2026-12-18", wantStatus: http.StatusOK, now: time.Date(2026, 12, 18, 8, 30, 0, 0, la),
-			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"America/Los_Angeles","slots":[` +
+			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"America/Los_Angeles","price_per_hour":null,"slots":[` +
 				`{"start":"2026-12-18T09:00:00-08:00","end":"2026-12-18T10:00:00-08:00","courts":[{"id":2,"name":"Корт 2"}]}]}` + "\n",
 		},
 		{
@@ -204,18 +204,18 @@ func TestSlots(t *testing.T) {
 		{
 			name: "08:30: the 08:00 slot is in progress, only 09:00 shown", catalog: &fakeCatalog{club: club, courts: courts},
 			path: "/clubs/1/slots?date=2026-12-18", wantStatus: http.StatusOK, now: time.Date(2026, 12, 18, 8, 30, 0, 0, tbilisi),
-			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"Asia/Tbilisi","slots":[` +
+			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"Asia/Tbilisi","price_per_hour":{"amount":40,"currency":"GEL"},"slots":[` +
 				`{"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T10:00:00+04:00","courts":[{"id":2,"name":"Корт 2"},{"id":1,"name":"Корт 1"}]}]}` + "\n",
 		},
 		{
 			name: "after the last slot started: empty list", catalog: &fakeCatalog{club: club, courts: courts},
 			path: "/clubs/1/slots?date=2026-12-18", wantStatus: http.StatusOK, now: time.Date(2026, 12, 18, 9, 0, 0, 0, tbilisi),
-			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"Asia/Tbilisi","slots":[]}` + "\n",
+			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"Asia/Tbilisi","price_per_hour":{"amount":40,"currency":"GEL"},"slots":[]}` + "\n",
 		},
 		{
 			name: "booked courts are left out, and the slot with none free", catalog: &fakeCatalog{club: club, courts: courts, busy: busy},
 			path: "/clubs/1/slots?date=2026-12-18", wantStatus: http.StatusOK,
-			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"Asia/Tbilisi","slots":[` +
+			wantBody: `{"club_id":1,"date":"2026-12-18","timezone":"Asia/Tbilisi","price_per_hour":{"amount":40,"currency":"GEL"},"slots":[` +
 				`{"start":"2026-12-18T08:00:00+04:00","end":"2026-12-18T09:00:00+04:00","courts":[{"id":1,"name":"Корт 1"}]}]}` + "\n",
 		},
 		{

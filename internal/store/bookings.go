@@ -56,21 +56,21 @@ type NewBooking struct {
 }
 
 // CreateBooking holds all the courts or none for availability.HoldFor from now, and
-// returns the booking's id. Holds of others that are overdue do not count. Errors:
+// returns the booking. Holds of others that are overdue do not count. Errors:
 // ErrTimeTaken; ErrKeyUsed; ErrUnknownUser; ErrBadCourts; ErrNoPrice; ErrNotFound if there is no
 // such club or the club does not have one of the courts. Opening hours are not checked here.
-func (s *Store) CreateBooking(ctx context.Context, req NewBooking, now time.Time) (int64, error) {
+func (s *Store) CreateBooking(ctx context.Context, req NewBooking, now time.Time) (Booking, error) {
 	// Checked here because the database would accept a booking without courts.
 	courts := slices.Clone(req.CourtIDs) // the caller's slice stays as it is
 	slices.Sort(courts)                  // Compact drops only neighbours
 	if len(courts) == 0 || len(slices.Compact(courts)) != len(req.CourtIDs) {
-		return 0, fmt.Errorf("create booking: courts %v: %w", req.CourtIDs, ErrBadCourts)
+		return Booking{}, fmt.Errorf("create booking: courts %v: %w", req.CourtIDs, ErrBadCourts)
 	}
 
 	// A booking is several rows, all written in one transaction: all or nothing.
 	tx, err := s.pool.Begin(ctx) // takes one connection from the pool
 	if err != nil {
-		return 0, fmt.Errorf("create booking: begin: %w", err)
+		return Booking{}, fmt.Errorf("create booking: begin: %w", err)
 	}
 	// Runs on every return: undoes the inserts and gives the connection back.
 	// After a successful Commit it does nothing (returns ErrTxClosed, ignored).
@@ -92,54 +92,55 @@ func (s *Store) CreateBooking(ctx context.Context, req NewBooking, now time.Time
 		`SELECT id FROM courts WHERE id = ANY($1) AND club_id = $2 ORDER BY id FOR NO KEY UPDATE`,
 		req.CourtIDs, req.ClubID)
 	if err != nil {
-		return 0, fmt.Errorf("create booking: lock courts %v: %w", req.CourtIDs, err)
+		return Booking{}, fmt.Errorf("create booking: lock courts %v: %w", req.CourtIDs, err)
 	}
 	if tag.RowsAffected() != int64(len(req.CourtIDs)) { // for a SELECT: the number of rows found
-		return 0, fmt.Errorf("create booking: club %d, courts %v: %w", req.ClubID, req.CourtIDs, ErrNotFound)
+		return Booking{}, fmt.Errorf("create booking: club %d, courts %v: %w", req.ClubID, req.CourtIDs, ErrNotFound)
 	}
 
 	// The sum is stored in the booking: a later change of the price does not touch it.
-	var perHour *int64 // nil if the column is NULL
+	var amount *int64 // nil if the column is NULL
 	var currency *string
-	err = tx.QueryRow(ctx, `SELECT price_per_hour, currency FROM clubs WHERE id = $1`, req.ClubID).Scan(&perHour, &currency)
+	err = tx.QueryRow(ctx, `SELECT price_per_hour, currency FROM clubs WHERE id = $1`, req.ClubID).Scan(&amount, &currency)
 	if err != nil {
-		return 0, fmt.Errorf("create booking: price of club %d: %w", req.ClubID, err)
+		return Booking{}, fmt.Errorf("create booking: price of club %d: %w", req.ClubID, err)
 	}
-	if perHour == nil {
-		return 0, fmt.Errorf("create booking: club %d: %w", req.ClubID, ErrNoPrice)
+	price := toMoney(amount, currency)
+	if price == nil {
+		return Booking{}, fmt.Errorf("create booking: club %d: %w", req.ClubID, ErrNoPrice)
 	}
-	amount := *perHour * int64(len(req.CourtIDs)) * int64(req.End.Sub(req.Start)/time.Hour)
+	price.Amount *= int64(len(req.CourtIDs)) * int64(req.End.Sub(req.Start)/time.Hour)
 
 	if err := expireHolds(ctx, tx, req, now); err != nil {
-		return 0, fmt.Errorf("create booking: %w", err)
+		return Booking{}, fmt.Errorf("create booking: %w", err)
 	}
 
 	// The key is stored by the same INSERT as the booking: there is no moment when
 	// one exists without the other. A parallel request with the same key waits here
 	// until this transaction ends, then gets ErrKeyUsed (or books, if we rolled back).
-	var id int64
+	b := Booking{Status: StatusHeld, ClubID: req.ClubID, CourtIDs: courts, Start: req.Start, End: req.End, Price: price}
 	err = tx.QueryRow(ctx,
 		`INSERT INTO bookings (club_id, user_id, idempotency_key, status, held_until, amount, currency)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-		req.ClubID, req.UserID, req.Key, StatusHeld, now.Add(availability.HoldFor), amount, currency,
-	).Scan(&id)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, held_until`,
+		req.ClubID, req.UserID, req.Key, b.Status, now.Add(availability.HoldFor), price.Amount, price.Currency,
+	).Scan(&b.ID, &b.HeldUntil) // as stored: the database cuts nanoseconds
 	if err != nil {
-		return 0, fmt.Errorf("create booking: club %d, user %d: %w", req.ClubID, req.UserID, bookingError(err))
+		return Booking{}, fmt.Errorf("create booking: club %d, user %d: %w", req.ClubID, req.UserID, bookingError(err))
 	}
 	// unnest turns the array into rows, one per court. The casts are needed: in a
 	// SELECT, unlike VALUES, PostgreSQL does not take the types from the table.
 	_, err = tx.Exec(ctx,
 		`INSERT INTO booking_courts (booking_id, court_id, club_id, status, starts_at, ends_at)
 		 SELECT $1::bigint, unnest($2::bigint[]), $3::bigint, $4::text, $5::timestamptz, $6::timestamptz`,
-		id, req.CourtIDs, req.ClubID, StatusHeld, req.Start, req.End)
+		b.ID, req.CourtIDs, req.ClubID, b.Status, req.Start, req.End)
 	if err != nil {
-		return 0, fmt.Errorf("create booking: club %d, courts %v: %w", req.ClubID, req.CourtIDs, bookingError(err))
+		return Booking{}, fmt.Errorf("create booking: club %d, courts %v: %w", req.ClubID, req.CourtIDs, bookingError(err))
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("create booking: commit: %w", err)
+		return Booking{}, fmt.Errorf("create booking: commit: %w", err)
 	}
-	return id, nil
+	return b, nil
 }
 
 // expireHolds marks as expired the overdue holds that are in the way of req, so
@@ -212,6 +213,7 @@ type Booking struct {
 	CourtIDs   []int64 // by id
 	Start, End time.Time
 	HeldUntil  *time.Time // the end of the hold, also a past one; nil if there was none
+	Price      *Money     // of the whole booking; nil: booked before prices existed
 }
 
 // BookingByKey returns the user's booking made with this idempotency key, or ErrNotFound.
@@ -219,19 +221,23 @@ type Booking struct {
 // still say held: nobody has needed its courts yet (expireHolds).
 func (s *Store) BookingByKey(ctx context.Context, userID int64, key uuid.UUID, now time.Time) (Booking, error) {
 	var b Booking
+	var amount *int64
+	var currency *string
 	err := s.pool.QueryRow(ctx,
 		`SELECT b.id, CASE WHEN b.status = 'held' AND b.held_until <= $3 THEN 'expired' ELSE b.status END,
-			b.club_id, array_agg(bc.court_id ORDER BY bc.court_id), bc.starts_at, bc.ends_at, b.held_until
+			b.club_id, array_agg(bc.court_id ORDER BY bc.court_id), bc.starts_at, bc.ends_at, b.held_until,
+			b.amount, b.currency
 		 FROM bookings b JOIN booking_courts bc ON bc.booking_id = b.id
 		 WHERE b.user_id = $1 AND b.idempotency_key = $2
 		 GROUP BY b.id, bc.starts_at, bc.ends_at`, userID, key, now,
-	).Scan(&b.ID, &b.Status, &b.ClubID, &b.CourtIDs, &b.Start, &b.End, &b.HeldUntil)
+	).Scan(&b.ID, &b.Status, &b.ClubID, &b.CourtIDs, &b.Start, &b.End, &b.HeldUntil, &amount, &currency)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Booking{}, fmt.Errorf("booking of user %d by key: %w", userID, ErrNotFound)
 	}
 	if err != nil {
 		return Booking{}, fmt.Errorf("booking of user %d by key: %w", userID, err)
 	}
+	b.Price = toMoney(amount, currency)
 	return b, nil
 }
 
@@ -245,6 +251,7 @@ type UserBooking struct {
 	Courts     []Court        // by id, at least one
 	Start, End time.Time      // any zone; Location is for showing them
 	HeldUntil  *time.Time     // as in Booking
+	Price      *Money         // as in Booking
 }
 
 // selectUserBooking reads the columns in the order of scanUserBooking. JOINs, not
@@ -253,7 +260,8 @@ type UserBooking struct {
 // array_agg collects its courts. Both arrays have the same ORDER BY: the first name
 // belongs to the first id.
 const selectUserBooking = `SELECT b.id, b.status, cl.id, cl.name, cl.timezone,
-		array_agg(c.id ORDER BY c.id), array_agg(c.name ORDER BY c.id), bc.starts_at, bc.ends_at, b.held_until
+		array_agg(c.id ORDER BY c.id), array_agg(c.name ORDER BY c.id), bc.starts_at, bc.ends_at, b.held_until,
+		b.amount, b.currency
 	FROM bookings b
 	JOIN booking_courts bc ON bc.booking_id = b.id
 	JOIN courts c ON c.id = bc.court_id
@@ -269,10 +277,13 @@ func scanUserBooking(row pgx.Row) (UserBooking, error) {
 	var tz string
 	var ids []int64
 	var names []string
-	err := row.Scan(&b.ID, &b.Status, &b.ClubID, &b.ClubName, &tz, &ids, &names, &b.Start, &b.End, &b.HeldUntil)
+	var amount *int64
+	var currency *string
+	err := row.Scan(&b.ID, &b.Status, &b.ClubID, &b.ClubName, &tz, &ids, &names, &b.Start, &b.End, &b.HeldUntil, &amount, &currency)
 	if err != nil {
 		return UserBooking{}, err
 	}
+	b.Price = toMoney(amount, currency)
 	for i, id := range ids { // ↔ zip(ids, names); the lengths are equal, one group gave both
 		b.Courts = append(b.Courts, Court{ID: id, ClubID: b.ClubID, Name: names[i]})
 	}

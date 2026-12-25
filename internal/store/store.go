@@ -36,6 +36,21 @@ type Club struct {
 	Schedule availability.Schedule
 	Address  *string // nil: not known
 	Point    *Point  // nil: not known
+	PerHour  *Money  // of one court; nil: no price yet, no bookings
+}
+
+// Money is a sum in whole units of the currency: 40 GEL, not 4000 tetri.
+type Money struct {
+	Amount   int64
+	Currency string // ISO 4217, e.g. GEL
+}
+
+// toMoney joins two columns that may be NULL; the database allows only both or none.
+func toMoney(amount *int64, currency *string) *Money {
+	if amount == nil || currency == nil {
+		return nil
+	}
+	return &Money{Amount: *amount, Currency: *currency}
 }
 
 // Point is a place on the map, in degrees.
@@ -51,7 +66,8 @@ type Court struct {
 }
 
 // selectClub is the start of every query for clubs; scanClub reads its columns.
-const selectClub = `SELECT id, name, timezone, opens_at, closes_at, address, latitude, longitude FROM clubs `
+const selectClub = `SELECT id, name, timezone, opens_at, closes_at, address, latitude, longitude,
+	price_per_hour, currency FROM clubs `
 
 func scanClub(row pgx.Row) (Club, error) {
 	var (
@@ -59,8 +75,10 @@ func scanClub(row pgx.Row) (Club, error) {
 		tz            string
 		opens, closes pgtype.Time // time columns: microseconds since midnight, 24:00 included
 		lat, lon      *float64    // NULL → nil
+		perHour       *int64
+		currency      *string
 	)
-	if err := row.Scan(&c.ID, &c.Name, &tz, &opens, &closes, &c.Address, &lat, &lon); err != nil {
+	if err := row.Scan(&c.ID, &c.Name, &tz, &opens, &closes, &c.Address, &lat, &lon, &perHour, &currency); err != nil {
 		return Club{}, err
 	}
 	loc, err := loadLocation(tz)
@@ -75,6 +93,7 @@ func scanClub(row pgx.Row) (Club, error) {
 	if lat != nil && lon != nil { // the database allows only both or none
 		c.Point = &Point{Lat: *lat, Lon: *lon}
 	}
+	c.PerHour = toMoney(perHour, currency)
 	return c, nil
 }
 
