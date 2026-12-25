@@ -548,3 +548,20 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
   1. Real, fixed: the migration failed on a table with bookings. For `user_id` (2-5a) that is right, nobody knows whose they are; a key is only a random number, so old bookings get one each, then the default is dropped. Checked on a throwaway DB with two bookings; a test and a mutation check that a new booking must bring its key.
   2. Real, not fixed: the first request is still being stored, the slot starts, and a repeat at that moment gets "already started" instead of the booking. Nothing is booked twice and the next repeat gets the booking. A second look-up would only narrow the window: the first request may still be unfinished.
   3. Real, not fixed: a used key sent for a club that does not exist gets 404, not 400. Both are errors of the client and both are true, nothing is booked.
+
+## 2026-12-25 — Task 2-6b brief: own bookings (issue #47)
+
+- [agent] Brief: an index on several columns serves a search by its first column, like a phone book sorted by surname, then by name. Own mistake in the issue: it said a new index on `user_id` is needed, but `UNIQUE (user_id, idempotency_key)` of 2-6 is already one. Measured on a throwaway DB, 204,400 bookings of 2000 users, one run each: with it 1.0 ms and 521 pages, without it 5.7 ms and 2942 pages. Options for what to show: A only upcoming, B upcoming and history by a parameter, C everything. Recommended A.
+- [owner] Chose A. Why: no sense in showing old bookings at once. History can come later as a separate request or a filter here, behind a "History" button in the interface.
+- [agent → owner] No objection: a running booking is shown until it ends, the nearest first, no bookings is an empty list, an unknown user is 401 as in `POST`.
+
+## 2026-12-25 — Task 2-6b: `GET /bookings` (issue #47)
+
+- [agent] `store.ListUserBookings`: one query with JOINs for the names (no N+1). "No bookings" and "no such user" look the same to it, so only for an empty list a second query asks `users`.
+- [agent] For stage 3: a booking of several courts would come out as several entries with one id; the answer will need a list of courts then.
+- [agent] Tests: bookings over, ending exactly now, running, future in two clubs with different time zones, cancelled, another user's; the handler's exact JSON with each club's own time. Mutation check, 14 mutations, each fails a test.
+- [agent] Real scenario with `curl`: an empty list; Anna's two bookings in time order, Boris sees only his; one cancelled with SQL → gone from the list; no header and user 999 → 401. Test bookings deleted. `make vet test lint` green.
+
+## 2026-12-25 — Task 2-6b: Codex review of PR #50
+
+- [agent] Codex review, 1 finding, real, fixed: `GET /bookings` has one URL for all users and nothing told caches not to keep the answer, so a proxy or a browser could give one user's bookings to another. → `Cache-Control: no-store` on every answer, errors included; checked by a test, a mutation and `curl`.

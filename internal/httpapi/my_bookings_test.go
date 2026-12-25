@@ -1,0 +1,101 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Kairick/go-padel-booking/internal/store"
+)
+
+func (f *fakeCatalog) ListUserBookings(ctx context.Context, userID int64, now time.Time) ([]store.UserBooking, error) {
+	f.record(ctx, userID)
+	f.mineNow = now
+	return f.mine, f.mineErr
+}
+
+var myNow = time.Date(2026, 12, 18, 8, 30, 0, 0, time.UTC)
+
+func getMyBookings(t *testing.T, cat *fakeCatalog, users ...string) (*httptest.ResponseRecorder, string) {
+	t.Helper()
+	var logs bytes.Buffer
+	router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, cat, func() time.Time { return myNow })
+	r := httptest.NewRequest(http.MethodGet, "/bookings", nil)
+	for _, u := range users {
+		r.Header.Add("X-User-ID", u)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, r)
+	// On every answer, errors included.
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control %q, want no-store", cc)
+	}
+	return rec, logs.String()
+}
+
+func TestMyBookings(t *testing.T) {
+	tbilisi, err := time.LoadLocation("Asia/Tbilisi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prague, err := time.LoadLocation("Europe/Prague")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 12, 19, 6, 0, 0, 0, time.UTC)
+	cat := &fakeCatalog{mine: []store.UserBooking{
+		{ID: 15, Status: "confirmed", ClubID: 2, ClubName: "Batumi Padel", Location: tbilisi,
+			CourtID: 7, CourtName: "Корт 1", Start: start, End: start.Add(2 * time.Hour)},
+		{ID: 9, Status: "confirmed", ClubID: 3, ClubName: "Praha Padel", Location: prague,
+			CourtID: 8, CourtName: "Kurt 2", Start: start.Add(4 * time.Hour), End: start.Add(5 * time.Hour)},
+	}}
+	before := time.Now()
+	rec, _ := getMyBookings(t, cat, "42")
+	after := time.Now()
+	want := `{"bookings":[` +
+		`{"id":15,"status":"confirmed","club":{"id":2,"name":"Batumi Padel","timezone":"Asia/Tbilisi"},"court":{"id":7,"name":"Корт 1"},"start":"2026-12-19T10:00:00+04:00","end":"2026-12-19T12:00:00+04:00"},` +
+		`{"id":9,"status":"confirmed","club":{"id":3,"name":"Praha Padel","timezone":"Europe/Prague"},"court":{"id":8,"name":"Kurt 2"},"start":"2026-12-19T11:00:00+01:00","end":"2026-12-19T12:00:00+01:00"}` +
+		"]}\n"
+	if rec.Code != http.StatusOK || rec.Body.String() != want {
+		t.Errorf("got %d %s\nwant 200 %s", rec.Code, rec.Body, want)
+	}
+	if !slices.Equal(cat.ids, []int64{42}) || !cat.mineNow.Equal(myNow) {
+		t.Errorf("asked about users %v at %v, want 42 at %v", cat.ids, cat.mineNow, myNow)
+	}
+	if dl := cat.deadlines[0]; dl.Before(before.Add(bookingTimeout)) || dl.After(after.Add(bookingTimeout)) {
+		t.Errorf("deadline %v, want %v after the request", dl, bookingTimeout)
+	}
+}
+
+func TestMyBookingsNone(t *testing.T) {
+	rec, _ := getMyBookings(t, &fakeCatalog{}, "42")
+	if rec.Code != http.StatusOK || rec.Body.String() != `{"bookings":[]}`+"\n" {
+		t.Errorf("got %d %s, want 200 and an empty list", rec.Code, rec.Body)
+	}
+}
+
+func TestMyBookingsRefused(t *testing.T) {
+	for _, users := range [][]string{nil, {"anna"}, {"0"}, {"1", "2"}} {
+		cat := &fakeCatalog{}
+		rec, _ := getMyBookings(t, cat, users...)
+		checkError(t, rec, 401, "X-User-ID")
+		if cat.calls != 0 {
+			t.Errorf("users %q: %d queries, want 0", users, cat.calls)
+		}
+	}
+	rec, _ := getMyBookings(t, &fakeCatalog{mineErr: fmt.Errorf("list: %w", store.ErrUnknownUser)}, "42")
+	checkError(t, rec, 401, "unknown user")
+	rec, logs := getMyBookings(t, &fakeCatalog{mineErr: errors.New("secret detail")}, "42")
+	checkError(t, rec, 500, "internal error")
+	if !strings.Contains(logs, "secret detail") {
+		t.Errorf("the cause is not in the log: %s", logs)
+	}
+}

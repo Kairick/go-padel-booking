@@ -63,7 +63,7 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := requestUser(r)
 		if !ok {
-			writeError(w, logger, http.StatusUnauthorized, "X-User-ID must be given once, as a positive integer")
+			writeError(w, logger, http.StatusUnauthorized, badUserHeader)
 			return
 		}
 		key, ok := idempotencyKey(r)
@@ -157,6 +157,8 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 		}
 	}
 }
+
+const badUserHeader = "X-User-ID must be given once, as a positive integer"
 
 // requestUser says who sends the request. The header is taken on trust: anyone
 // can name any user. The Bearer token (issue #42) will replace this function.

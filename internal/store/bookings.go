@@ -139,6 +139,68 @@ func (s *Store) BookingByKey(ctx context.Context, userID int64, key uuid.UUID) (
 	return b, nil
 }
 
+// UserBooking is a booking as its owner sees it: with names, not only ids.
+type UserBooking struct {
+	ID         int64
+	Status     string
+	ClubID     int64
+	ClubName   string
+	Location   *time.Location // the club's zone
+	CourtID    int64
+	CourtName  string
+	Start, End time.Time // any zone; Location is for showing them
+}
+
+// ListUserBookings returns the user's confirmed bookings that end after now,
+// the nearest first, or ErrUnknownUser. No bookings: an empty non-nil list.
+func (s *Store) ListUserBookings(ctx context.Context, userID int64, now time.Time) ([]UserBooking, error) {
+	// One query with JOINs, not one more per booking for the names (N+1).
+	// Bookings of a user are found by the index of bookings_user_key_unique:
+	// user_id is its first column.
+	rows, err := s.pool.Query(ctx,
+		`SELECT b.id, b.status, cl.id, cl.name, cl.timezone, c.id, c.name, bc.starts_at, bc.ends_at
+		 FROM bookings b
+		 JOIN booking_courts bc ON bc.booking_id = b.id
+		 JOIN courts c ON c.id = bc.court_id
+		 JOIN clubs cl ON cl.id = b.club_id
+		 WHERE b.user_id = $1 AND b.status = 'confirmed' AND bc.ends_at > $2
+		 ORDER BY bc.starts_at, b.id`, userID, now)
+	if err != nil {
+		return nil, fmt.Errorf("list bookings of user %d: %w", userID, err)
+	}
+	defer rows.Close()
+
+	list := []UserBooking{}
+	for rows.Next() {
+		var b UserBooking
+		var tz string
+		if err := rows.Scan(&b.ID, &b.Status, &b.ClubID, &b.ClubName, &tz, &b.CourtID, &b.CourtName, &b.Start, &b.End); err != nil {
+			return nil, fmt.Errorf("list bookings of user %d: %w", userID, err)
+		}
+		if b.Location, err = loadLocation(tz); err != nil {
+			return nil, fmt.Errorf("list bookings of user %d: club %d: %w", userID, b.ClubID, err)
+		}
+		list = append(list, b)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list bookings of user %d: %w", userID, err)
+	}
+	if len(list) > 0 {
+		return list, nil
+	}
+
+	// Nothing found: no bookings, or no such user?
+	var exists bool
+	err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, userID).Scan(&exists)
+	if err != nil {
+		return nil, fmt.Errorf("list bookings of user %d: %w", userID, err)
+	}
+	if !exists {
+		return nil, fmt.Errorf("list bookings of user %d: %w", userID, ErrUnknownUser)
+	}
+	return list, nil
+}
+
 // ListBusy returns the booked time of the club's courts that overlaps during,
 // by court id, in time order. A court without bookings is not in the map.
 func (s *Store) ListBusy(ctx context.Context, clubID int64, during availability.Interval) (map[int64][]availability.Interval, error) {
