@@ -573,3 +573,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. Why is the database closed last? (where to look: the end of `run`, `cmd/api/main.go`)
    - [owner] The commits and rollbacks must be done first.
    - [agent] Right. More exactly: `pool.Close` lets the connections in use finish, but gives no new ones. A request that has not reached its next query yet would get an error, and the client a 500.
+
+## 2026-12-25 — Task 4-3a: price and sum
+
+1. Anna books 3 courts for 1 hour at 40. Which sum is stored? A minute later the price is 60 and Anna opens her bookings: which sum must she see, and where from? (where to look: `internal/store/bookings.go:101-111`)
+   - [owner] The price of the booking stays, it is taken from the booking and gets there when the booking is made. The price itself is kept with the club.
+   - [agent] Right. The number was not named: 3 × 1 × 40 = 120.
+2. `perHour` is `int64` instead of `*int64`. What happens when somebody books in a club without a price? (where to look: the same lines; a similar question was in 2-8)
+   - [owner] There will be 0 instead of `NULL`.
+   - [agent] No, the same mistake as in 2-8: `Scan` does not turn `NULL` into 0, it returns an error. The client gets 500 instead of the clear 409. For later review.
+3. What does `clubs_price_both_or_none` protect from? (where to look: `migrations/000008_add_price.up.sql`)
+   - [owner] From a price without a currency and the other way round.
+   - [agent] Right: "40" without a currency cannot be charged, nobody knows 40 of what.
