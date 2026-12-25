@@ -119,6 +119,13 @@ func TestParallelExpire(t *testing.T) {
 		}
 		var errs [20]error
 		var wg sync.WaitGroup
+		for range 3 { // the worker comes at the same moment
+			wg.Go(func() {
+				if _, err := testStore.ExpireOverdueHolds(context.Background(), at(9, 0)); err != nil {
+					t.Errorf("round %d: %v", round, err)
+				}
+			})
+		}
 		for i := range errs {
 			wg.Go(func() {
 				_, errs[i] = testStore.CreateBooking(context.Background(),
@@ -203,6 +210,52 @@ func TestExpireLocksInOrder(t *testing.T) {
 	}
 }
 
+// The worker's query: overdue holds expire, the others stay, and one that is locked
+// by somebody else is skipped until the next call instead of waited for.
+func TestExpireOverdueHolds(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	club := insertClub(t, "Worker", "Asia/Tbilisi", "08:00", "22:00")
+	court, user := insertCourt(t, club, "Court 1"), insertUser(t, "Anna")
+	// Other tests leave holds behind; without them the numbers below are exact.
+	if _, err := testStore.ExpireOverdueHolds(ctx, at(23, 0)); err != nil {
+		t.Fatal(err)
+	}
+	overdue := hold(t, user, club, 10, 11, at(8, 45), court) // until exactly now
+	locked := hold(t, user, club, 11, 12, at(8, 0), court)
+	alive := hold(t, user, club, 12, 13, at(8, 45).Add(time.Second), court)
+	paid := hold(t, user, club, 13, 14, at(8, 0), court)
+	if err := setStatus(paid, StatusConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	expire := func(want int64) {
+		t.Helper()
+		if n, err := testStore.ExpireOverdueHolds(ctx, at(9, 0)); err != nil || n != want {
+			t.Errorf("expired %d, %v, want %d", n, err, want)
+		}
+	}
+
+	tx, err := testStore.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM bookings WHERE id = $1 FOR UPDATE`, locked); err != nil {
+		t.Fatal(err)
+	}
+	expire(1)
+	updatedAt(t, overdue, StatusExpired)
+	updatedAt(t, locked, StatusHeld)
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	expire(1)
+	updatedAt(t, locked, StatusExpired)
+	expire(0)
+	updatedAt(t, alive, StatusHeld)
+	updatedAt(t, paid, StatusConfirmed)
+}
+
 // Random bookings, cancels and payments while the clock moves, against a simple
 // model: a list where a hold is alive until its end. The database must accept
 // exactly what the model accepts and show the same courts as busy.
@@ -225,9 +278,13 @@ func TestHoldsAgainstModel(t *testing.T) {
 			return e.status == StatusConfirmed || e.status == StatusHeld && e.until.After(now)
 		}
 		for range rapid.IntRange(1, 25).Draw(rt, "steps") {
-			switch op := rapid.SampledFrom([]string{"book", "book", "wait", "cancel", "pay"}).Draw(rt, "op"); {
+			switch op := rapid.SampledFrom([]string{"book", "book", "wait", "cancel", "pay", "worker"}).Draw(rt, "op"); {
 			case op == "wait":
 				now = now.Add(time.Duration(rapid.IntRange(1, 20).Draw(rt, "minutes")) * time.Minute)
+			case op == "worker": // changes nothing in the model: what it expires is not alive
+				if _, err := testStore.ExpireOverdueHolds(ctx, now); err != nil {
+					rt.Fatal(err)
+				}
 			case op == "book":
 				start := rapid.IntRange(12, 15).Draw(rt, "start")
 				e := &entry{

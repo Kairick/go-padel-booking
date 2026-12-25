@@ -110,6 +110,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
   later, before stage 8 (issue #42; journal 2026-12-25, 2-5 brief)
 - Hold: a new booking is `held` for 15 minutes (`availability.HoldFor`); overdue holds are removed by `CreateBooking` itself
   (`expireHolds`), readers must check `held_until` too, the status alone may be out of date (journal 2026-12-25, 4-1)
+- Background worker: `internal/worker`, a goroutine inside the service, every 10 seconds expires the other overdue holds
+  (journal 2026-12-25, 4-2a); a separate program by stage 7
 - Cancelling: `POST /bookings/{id}/cancel`, a hold at any time, a confirmed booking up to 1 hour before the start (`availability.CancelBefore`), final (journal 2026-12-25, 2-7)
 - Several courts: `court_ids` in `POST`, all or none, no limit on their number (3-1, 3-2b). A person always chooses the courts:
   no "any N free courts" mode, owner's decision (journal 2026-12-25, stage 3 closed)

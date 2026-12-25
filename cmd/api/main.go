@@ -17,6 +17,7 @@ import (
 	"github.com/Kairick/go-padel-booking/internal/config"
 	"github.com/Kairick/go-padel-booking/internal/httpapi"
 	"github.com/Kairick/go-padel-booking/internal/store"
+	"github.com/Kairick/go-padel-booking/internal/worker"
 )
 
 func main() {
@@ -44,9 +45,13 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	defer pool.Close()
 	checkDatabase(pool, logger)
 
+	st := store.New(pool)
+	// Runs beside the server until the process ends (↔ asyncio.create_task).
+	go worker.Run(time.NewTicker(worker.Interval).C, logger, st, time.Now)
+
 	srv := &http.Server{
 		Addr:    ":" + strconv.Itoa(cfg.Port),
-		Handler: httpapi.NewRouter(logger, pool, store.New(pool), time.Now),
+		Handler: httpapi.NewRouter(logger, pool, st, time.Now),
 		// Without it a client can hold a connection open by sending headers slowly (Slowloris).
 		ReadHeaderTimeout: 5 * time.Second,
 		// The whole request, body included: without it a client that sends half of a
