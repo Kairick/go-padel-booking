@@ -40,6 +40,9 @@ type clubJSON struct {
 // comes without GET /slots.
 func myBookings(logger *slog.Logger, db UserBookings, now func() time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// One URL, a different answer for each user: a cache on the way (browser,
+		// proxy) must not keep it and give it to somebody else.
+		w.Header().Set("Cache-Control", "no-store")
 		userID, ok := requestUser(r)
 		if !ok {
 			writeError(w, logger, http.StatusUnauthorized, badUserHeader)

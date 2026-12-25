@@ -561,3 +561,7 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] For stage 3: a booking of several courts would come out as several entries with one id; the answer will need a list of courts then.
 - [agent] Tests: bookings over, ending exactly now, running, future in two clubs with different time zones, cancelled, another user's; the handler's exact JSON with each club's own time. Mutation check, 14 mutations, each fails a test.
 - [agent] Real scenario with `curl`: an empty list; Anna's two bookings in time order, Boris sees only his; one cancelled with SQL → gone from the list; no header and user 999 → 401. Test bookings deleted. `make vet test lint` green.
+
+## 2026-12-25 — Task 2-6b: Codex review of PR #50
+
+- [agent] Codex review, 1 finding, real, fixed: `GET /bookings` has one URL for all users and nothing told caches not to keep the answer, so a proxy or a browser could give one user's bookings to another. → `Cache-Control: no-store` on every answer, errors included; checked by a test, a mutation and `curl`.

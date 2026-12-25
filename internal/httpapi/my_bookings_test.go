@@ -24,7 +24,8 @@ func (f *fakeCatalog) ListUserBookings(ctx context.Context, userID int64, now ti
 
 var myNow = time.Date(2026, 12, 18, 8, 30, 0, 0, time.UTC)
 
-func getMyBookings(cat *fakeCatalog, users ...string) (*httptest.ResponseRecorder, string) {
+func getMyBookings(t *testing.T, cat *fakeCatalog, users ...string) (*httptest.ResponseRecorder, string) {
+	t.Helper()
 	var logs bytes.Buffer
 	router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, cat, func() time.Time { return myNow })
 	r := httptest.NewRequest(http.MethodGet, "/bookings", nil)
@@ -33,6 +34,10 @@ func getMyBookings(cat *fakeCatalog, users ...string) (*httptest.ResponseRecorde
 	}
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, r)
+	// On every answer, errors included.
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control %q, want no-store", cc)
+	}
 	return rec, logs.String()
 }
 
@@ -53,7 +58,7 @@ func TestMyBookings(t *testing.T) {
 			CourtID: 8, CourtName: "Kurt 2", Start: start.Add(4 * time.Hour), End: start.Add(5 * time.Hour)},
 	}}
 	before := time.Now()
-	rec, _ := getMyBookings(cat, "42")
+	rec, _ := getMyBookings(t, cat, "42")
 	after := time.Now()
 	want := `{"bookings":[` +
 		`{"id":15,"status":"confirmed","club":{"id":2,"name":"Batumi Padel","timezone":"Asia/Tbilisi"},"court":{"id":7,"name":"Корт 1"},"start":"2026-12-19T10:00:00+04:00","end":"2026-12-19T12:00:00+04:00"},` +
@@ -71,7 +76,7 @@ func TestMyBookings(t *testing.T) {
 }
 
 func TestMyBookingsNone(t *testing.T) {
-	rec, _ := getMyBookings(&fakeCatalog{}, "42")
+	rec, _ := getMyBookings(t, &fakeCatalog{}, "42")
 	if rec.Code != http.StatusOK || rec.Body.String() != `{"bookings":[]}`+"\n" {
 		t.Errorf("got %d %s, want 200 and an empty list", rec.Code, rec.Body)
 	}
@@ -80,15 +85,15 @@ func TestMyBookingsNone(t *testing.T) {
 func TestMyBookingsRefused(t *testing.T) {
 	for _, users := range [][]string{nil, {"anna"}, {"0"}, {"1", "2"}} {
 		cat := &fakeCatalog{}
-		rec, _ := getMyBookings(cat, users...)
+		rec, _ := getMyBookings(t, cat, users...)
 		checkError(t, rec, 401, "X-User-ID")
 		if cat.calls != 0 {
 			t.Errorf("users %q: %d queries, want 0", users, cat.calls)
 		}
 	}
-	rec, _ := getMyBookings(&fakeCatalog{mineErr: fmt.Errorf("list: %w", store.ErrUnknownUser)}, "42")
+	rec, _ := getMyBookings(t, &fakeCatalog{mineErr: fmt.Errorf("list: %w", store.ErrUnknownUser)}, "42")
 	checkError(t, rec, 401, "unknown user")
-	rec, logs := getMyBookings(&fakeCatalog{mineErr: errors.New("secret detail")}, "42")
+	rec, logs := getMyBookings(t, &fakeCatalog{mineErr: errors.New("secret detail")}, "42")
 	checkError(t, rec, 500, "internal error")
 	if !strings.Contains(logs, "secret detail") {
 		t.Errorf("the cause is not in the log: %s", logs)
