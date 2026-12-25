@@ -104,7 +104,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
 - Migrations: golang-migrate v4.20.1 as the `migrate/migrate` image in compose; plain SQL, up + down file,
   explicit `BEGIN`/`COMMIT` (journal 2026-12-17, 1-3)
 - No double booking: exclusion constraint `booking_courts_no_overlap` in the DB (`btree_gist`), error `23P01`
-  (journal 2026-12-24, 2-1); `CreateBooking` locks the court row first, only against deadlocks (2-3)
+  (journal 2026-12-24, 2-1); `CreateBooking` locks the court rows first, only against deadlocks (2-3);
+  several courts always in ascending id order, any new code that locks courts must do the same (3-1)
 - Who books: `bookings.user_id` → `users`; for now the `X-User-ID` header taken on trust (read in 2-5b), Bearer token
   later, before stage 8 (issue #42; journal 2026-12-25, 2-5 brief)
 - Cancelling: `POST /bookings/{id}/cancel`, up to 1 hour before the start (`availability.CancelBefore`), final (journal 2026-12-25, 2-7)

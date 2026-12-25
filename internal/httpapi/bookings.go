@@ -132,7 +132,7 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 
 		// Whether the court is free, only the database can say.
 		id, err := db.CreateBooking(ctx, store.NewBooking{
-			UserID: userID, Key: key, ClubID: clubID, CourtID: courtID, Start: slot.Start, End: slot.End,
+			UserID: userID, Key: key, ClubID: clubID, CourtIDs: []int64{courtID}, Start: slot.Start, End: slot.End,
 		})
 		switch {
 		case err == nil:

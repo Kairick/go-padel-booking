@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +93,7 @@ func TestCreateBooking(t *testing.T) {
 			t.Fatalf("%d bookings, want 1", len(cat.booked))
 		}
 		b := cat.booked[0]
-		if b.UserID != 42 || b.Key != uuid.MustParse(testKey) || b.ClubID != 1 || b.CourtID != 7 ||
+		if b.UserID != 42 || b.Key != uuid.MustParse(testKey) || b.ClubID != 1 || !slices.Equal(b.CourtIDs, []int64{7}) ||
 			b.Start.UTC().Hour() != 5 || b.End.Sub(b.Start) != 2*time.Hour {
 			t.Errorf("booked %+v", b)
 		}
