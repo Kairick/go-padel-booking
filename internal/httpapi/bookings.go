@@ -22,7 +22,7 @@ import (
 // Bookings is what the createBooking handler needs from the database.
 type Bookings interface {
 	GetClub(ctx context.Context, id int64) (store.Club, error)
-	CreateBooking(ctx context.Context, req store.NewBooking) (int64, error)
+	CreateBooking(ctx context.Context, req store.NewBooking, now time.Time) (int64, error)
 	BookingByKey(ctx context.Context, userID int64, key uuid.UUID) (store.Booking, error)
 }
 
@@ -124,7 +124,8 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 		}
 
 		// The rules of the club: opening hours, grid, dates, length.
-		slot, err := availability.BookingTime(club.Schedule, start, hours, now())
+		reqNow := now() // one reading: the hold is counted from the moment of this check
+		slot, err := availability.BookingTime(club.Schedule, start, hours, reqNow)
 		if slices.ContainsFunc(bookingTimeErrors, func(e error) bool { return errors.Is(err, e) }) {
 			writeError(w, logger, http.StatusBadRequest, err.Error())
 			return
@@ -137,11 +138,11 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 		// Whether the courts are free, only the database can say.
 		id, err := db.CreateBooking(ctx, store.NewBooking{
 			UserID: userID, Key: key, ClubID: clubID, CourtIDs: courtIDs, Start: slot.Start, End: slot.End,
-		})
+		}, reqNow)
 		switch {
 		case err == nil:
 			writeJSON(w, logger, http.StatusCreated, bookingResponse{
-				ID: id, Status: store.StatusConfirmed, ClubID: clubID, CourtIDs: courtIDs, Start: slot.Start, End: slot.End,
+				ID: id, Status: store.StatusHeld, ClubID: clubID, CourtIDs: courtIDs, Start: slot.Start, End: slot.End,
 			})
 		case errors.Is(err, store.ErrKeyUsed):
 			// The same request came in parallel and was stored after our look-up.

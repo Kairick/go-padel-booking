@@ -10,6 +10,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5"
 	"pgregory.net/rapid"
 )
 
@@ -39,7 +40,7 @@ func bookAll(user, club int64, reqs []request) []error {
 	var wg sync.WaitGroup
 	for i, r := range reqs {
 		wg.Go(func() {
-			_, errs[i] = testStore.CreateBooking(context.Background(), NewBooking{user, r.key, club, r.courts, r.start, r.end})
+			_, errs[i] = testStore.CreateBooking(context.Background(), NewBooking{user, r.key, club, r.courts, r.start, r.end}, at(9, 0))
 		})
 	}
 	wg.Wait()
@@ -97,12 +98,12 @@ func TestCreateBookingWaitsForCourt(t *testing.T) {
 	// Its own deadline: if it did wait for the held row, the test would hang.
 	freeCtx, cancelFree := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelFree()
-	if _, err := testStore.CreateBooking(freeCtx, NewBooking{user, uuid.New(), club, []int64{free}, at(10, 0), at(11, 0)}); err != nil {
+	if _, err := testStore.CreateBooking(freeCtx, NewBooking{user, uuid.New(), club, []int64{free}, at(10, 0), at(11, 0)}, at(9, 0)); err != nil {
 		t.Fatalf("other court: %v", err)
 	}
 	heldCtx, cancelHeld := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancelHeld()
-	_, err = testStore.CreateBooking(heldCtx, NewBooking{user, uuid.New(), club, []int64{held}, at(10, 0), at(11, 0)})
+	_, err = testStore.CreateBooking(heldCtx, NewBooking{user, uuid.New(), club, []int64{held}, at(10, 0), at(11, 0)}, at(9, 0))
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("held court: got %v, want to wait until the deadline", err)
 	}
@@ -136,16 +137,9 @@ func TestCreateBookingLocksInOrder(t *testing.T) {
 	var bookErr error
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		_, bookErr = testStore.CreateBooking(ctx, NewBooking{user, uuid.New(), club, []int64{high, low}, at(10, 0), at(11, 0)})
+		_, bookErr = testStore.CreateBooking(ctx, NewBooking{user, uuid.New(), club, []int64{high, low}, at(10, 0), at(11, 0)}, at(9, 0))
 	})
-	holder := tx.Conn().PgConn().PID() // the server process of our transaction
-	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
-		if err := testStore.pool.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))`,
-			holder).Scan(&waiting); err != nil {
-			t.Fatalf("CreateBooking does not wait for the held court: %v", err)
-		}
-	}
+	waitBlockedBy(ctx, t, tx)
 	// NOWAIT: an error at once if the row is locked.
 	if _, err := testStore.pool.Exec(ctx, `SELECT 1 FROM courts WHERE id = $1 FOR NO KEY UPDATE NOWAIT`, high); err != nil {
 		t.Errorf("the second court is locked before the first one: %v", err)
@@ -156,6 +150,19 @@ func TestCreateBookingLocksInOrder(t *testing.T) {
 	wg.Wait()
 	if bookErr != nil {
 		t.Errorf("after the court was let go: %v", bookErr)
+	}
+}
+
+// waitBlockedBy returns when some other session waits for a lock that tx holds.
+func waitBlockedBy(ctx context.Context, t *testing.T, tx pgx.Tx) {
+	t.Helper()
+	holder := tx.Conn().PgConn().PID() // the server process of our transaction
+	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
+		if err := testStore.pool.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))`,
+			holder).Scan(&waiting); err != nil {
+			t.Fatalf("nobody waits for the lock: %v", err)
+		}
 	}
 }
 
