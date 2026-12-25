@@ -103,6 +103,17 @@ func insertCourt(t *testing.T, clubID int64, name string) int64 {
 	return id
 }
 
+func insertUser(t *testing.T, name string) int64 {
+	t.Helper()
+	var id int64
+	err := testStore.pool.QueryRow(context.Background(),
+		`INSERT INTO users (name) VALUES ($1) RETURNING id`, name).Scan(&id)
+	if err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	return id
+}
+
 func TestGetClub(t *testing.T) {
 	tests := []struct {
 		opens, closes string

@@ -14,9 +14,10 @@ func TestListBusy(t *testing.T) {
 	other := insertClub(t, "Other", "Asia/Tbilisi", "08:00", "22:00")
 	otherCourt := insertCourt(t, other, "Court 1")
 
+	user := insertUser(t, "Anna")
 	book := func(club, court int64, from, to int) int64 {
 		t.Helper()
-		id, err := testStore.CreateBooking(context.Background(), club, court, at(from, 0), at(to, 0))
+		id, err := testStore.CreateBooking(context.Background(), NewBooking{user, club, court, at(from, 0), at(to, 0)})
 		if err != nil {
 			t.Fatal(err)
 		}

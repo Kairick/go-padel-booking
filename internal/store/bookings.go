@@ -17,10 +17,24 @@ import (
 // migrations/000002_create_bookings.up.sql.
 var ErrTimeTaken = errors.New("time is already taken")
 
-// CreateBooking books one court of a club for [start, end) and returns the
-// booking id. Errors: ErrTimeTaken; ErrNotFound if there is no such club or the
-// club has no such court. Opening hours are not checked here.
-func (s *Store) CreateBooking(ctx context.Context, clubID, courtID int64, start, end time.Time) (int64, error) {
+// ErrUnknownUser means there is no such user. Not ErrNotFound: that one is about
+// the club and the court, and the client must be told a different thing.
+var ErrUnknownUser = errors.New("unknown user")
+
+// NewBooking is what CreateBooking needs: user UserID books one court of a club
+// for [Start, End). A struct, not six parameters: three ids in a row are easy to
+// swap, and the compiler would not notice (↔ keyword arguments).
+type NewBooking struct {
+	UserID     int64
+	ClubID     int64
+	CourtID    int64
+	Start, End time.Time
+}
+
+// CreateBooking stores the booking and returns its id. Errors: ErrTimeTaken;
+// ErrUnknownUser; ErrNotFound if there is no such club or the club has no such
+// court. Opening hours are not checked here.
+func (s *Store) CreateBooking(ctx context.Context, b NewBooking) (int64, error) {
 	// A booking is two rows, so both are written in one transaction: all or nothing.
 	tx, err := s.pool.Begin(ctx) // takes one connection from the pool
 	if err != nil {
@@ -41,29 +55,29 @@ func (s *Store) CreateBooking(ctx context.Context, clubID, courtID int64, start,
 	// NO KEY: does not block inserts that only reference the court.
 	var locked int64
 	err = tx.QueryRow(ctx,
-		`SELECT id FROM courts WHERE id = $1 AND club_id = $2 FOR NO KEY UPDATE`, courtID, clubID,
+		`SELECT id FROM courts WHERE id = $1 AND club_id = $2 FOR NO KEY UPDATE`, b.CourtID, b.ClubID,
 	).Scan(&locked)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, fmt.Errorf("create booking: club %d, court %d: %w", clubID, courtID, ErrNotFound)
+		return 0, fmt.Errorf("create booking: club %d, court %d: %w", b.ClubID, b.CourtID, ErrNotFound)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("create booking: lock court %d: %w", courtID, err)
+		return 0, fmt.Errorf("create booking: lock court %d: %w", b.CourtID, err)
 	}
 
 	var id int64
 	var status string
 	err = tx.QueryRow(ctx,
-		`INSERT INTO bookings (club_id) VALUES ($1) RETURNING id, status`, clubID,
+		`INSERT INTO bookings (club_id, user_id) VALUES ($1, $2) RETURNING id, status`, b.ClubID, b.UserID,
 	).Scan(&id, &status)
 	if err != nil {
-		return 0, fmt.Errorf("create booking: club %d: %w", clubID, err)
+		return 0, fmt.Errorf("create booking: club %d, user %d: %w", b.ClubID, b.UserID, bookingError(err))
 	}
 	_, err = tx.Exec(ctx,
 		`INSERT INTO booking_courts (booking_id, court_id, club_id, status, starts_at, ends_at)
 		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		id, courtID, clubID, status, start, end)
+		id, b.CourtID, b.ClubID, status, b.Start, b.End)
 	if err != nil {
-		return 0, fmt.Errorf("create booking: club %d, court %d: %w", clubID, courtID, bookingError(err))
+		return 0, fmt.Errorf("create booking: club %d, court %d: %w", b.ClubID, b.CourtID, bookingError(err))
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -72,12 +86,18 @@ func (s *Store) CreateBooking(ctx context.Context, clubID, courtID int64, start,
 	return id, nil
 }
 
-// bookingError turns a violated booking_courts_no_overlap into ErrTimeTaken;
+// bookingError turns a violated constraint into our error by its name;
 // any other error is returned as it is.
 func bookingError(err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.ConstraintName == "booking_courts_no_overlap" {
+	if !errors.As(err, &pgErr) {
+		return err
+	}
+	switch pgErr.ConstraintName {
+	case "booking_courts_no_overlap":
 		return ErrTimeTaken
+	case "bookings_user_fk":
+		return ErrUnknownUser
 	}
 	return err
 }
