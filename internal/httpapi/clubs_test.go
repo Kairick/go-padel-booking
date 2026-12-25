@@ -36,7 +36,8 @@ func TestListClubs(t *testing.T) {
 	schedule := availability.Schedule{Location: tbilisi}
 	address := "ул. Руставели, 1"
 	cat := &fakeCatalog{clubs: []store.Club{
-		{ID: 5, Name: "Batumi Padel", Schedule: schedule, Address: &address, Point: &store.Point{Lat: 41.65, Lon: 41.64}},
+		{ID: 5, Name: "Batumi Padel", Schedule: schedule, Address: &address, Point: &store.Point{Lat: 41.65, Lon: 41.64},
+			PerHour: &store.Money{Amount: 40, Currency: "GEL"}},
 		{ID: 2, Name: "Null Island", Schedule: schedule, Point: &store.Point{}}, // 0, 0 is a real point
 		{ID: 3, Name: "Somewhere", Schedule: schedule},
 	}}
@@ -44,9 +45,9 @@ func TestListClubs(t *testing.T) {
 	rec, _ := getClubs(cat)
 	after := time.Now()
 	want := `{"clubs":[` +
-		`{"id":5,"name":"Batumi Padel","timezone":"Asia/Tbilisi","address":"ул. Руставели, 1","location":{"lat":41.65,"lon":41.64}},` +
-		`{"id":2,"name":"Null Island","timezone":"Asia/Tbilisi","address":null,"location":{"lat":0,"lon":0}},` +
-		`{"id":3,"name":"Somewhere","timezone":"Asia/Tbilisi","address":null,"location":null}` +
+		`{"id":5,"name":"Batumi Padel","timezone":"Asia/Tbilisi","address":"ул. Руставели, 1","location":{"lat":41.65,"lon":41.64},"price_per_hour":{"amount":40,"currency":"GEL"}},` +
+		`{"id":2,"name":"Null Island","timezone":"Asia/Tbilisi","address":null,"location":{"lat":0,"lon":0},"price_per_hour":null},` +
+		`{"id":3,"name":"Somewhere","timezone":"Asia/Tbilisi","address":null,"location":null,"price_per_hour":null}` +
 		"]}\n"
 	if rec.Code != http.StatusOK || rec.Body.String() != want {
 		t.Errorf("got %d %s\nwant 200 %s", rec.Code, rec.Body, want)

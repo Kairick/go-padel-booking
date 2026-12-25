@@ -19,18 +19,22 @@ import (
 	"github.com/Kairick/go-padel-booking/internal/store"
 )
 
-func (f *fakeCatalog) CreateBooking(ctx context.Context, req store.NewBooking, now time.Time) (int64, error) {
+func (f *fakeCatalog) CreateBooking(ctx context.Context, req store.NewBooking, now time.Time) (store.Booking, error) {
 	f.record(ctx, req.ClubID)
 	f.bookedNow = now
 	f.booked = append(f.booked, req)
 	if f.raced != nil {
 		f.made = f.raced
-		return 0, fmt.Errorf("create booking: %w", store.ErrKeyUsed)
+		return store.Booking{}, fmt.Errorf("create booking: %w", store.ErrKeyUsed)
 	}
 	if f.bookErr != nil {
-		return 0, fmt.Errorf("create booking: %w", f.bookErr) // wrapped, as the store does
+		return store.Booking{}, fmt.Errorf("create booking: %w", f.bookErr) // wrapped, as the store does
 	}
-	return 15, nil
+	until := now.Add(10 * time.Minute) // not the real 15: the handler must take it from here
+	return store.Booking{
+		ID: 15, Status: store.StatusHeld, ClubID: req.ClubID, CourtIDs: req.CourtIDs, Start: req.Start, End: req.End,
+		HeldUntil: &until, Price: &store.Money{Amount: 160, Currency: "GEL"},
+	}, nil
 }
 
 func (f *fakeCatalog) BookingByKey(ctx context.Context, userID int64, key uuid.UUID, now time.Time) (store.Booking, error) {
@@ -88,7 +92,7 @@ func TestCreateBooking(t *testing.T) {
 		before := time.Now()
 		rec, _ := postBooking(t, cat, "/clubs/1/bookings", body, "42")
 		after := time.Now()
-		want := `{"id":15,"status":"held","club_id":1,"court_ids":[7,9],"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00","held_until":"2026-12-18T08:45:00+04:00"}` + "\n"
+		want := `{"id":15,"status":"held","club_id":1,"court_ids":[7,9],"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00","price":{"amount":160,"currency":"GEL"},"held_until":"2026-12-18T08:40:00+04:00"}` + "\n"
 		if rec.Code != http.StatusCreated || rec.Body.String() != want {
 			t.Fatalf("got %d %s, want 201 %s", rec.Code, rec.Body, want)
 		}
@@ -189,9 +193,10 @@ func TestCreateBookingKeyRequired(t *testing.T) {
 // started since, or when both requests came in parallel.
 func TestCreateBookingRepeat(t *testing.T) {
 	start := time.Date(2026, 12, 18, 5, 0, 0, 0, time.UTC) // 09:00 in Batumi; the database may give any zone
-	made := store.Booking{ID: 3, Status: store.StatusConfirmed, ClubID: 1, CourtIDs: []int64{7, 9}, Start: start, End: start.Add(2 * time.Hour)}
+	made := store.Booking{ID: 3, Status: store.StatusConfirmed, ClubID: 1, CourtIDs: []int64{7, 9}, Start: start, End: start.Add(2 * time.Hour),
+		Price: &store.Money{Amount: 120, Currency: "GEL"}}
 	change := func(f func(b *store.Booking)) *store.Booking { b := made; f(&b); return &b }
-	const same = `{"id":3,"status":"confirmed","club_id":1,"court_ids":[7,9],"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
+	const same = `{"id":3,"status":"confirmed","club_id":1,"court_ids":[7,9],"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00","price":{"amount":120,"currency":"GEL"}}` + "\n"
 	tests := []struct {
 		name   string
 		cat    *fakeCatalog
@@ -241,8 +246,8 @@ func TestCreateBookingRepeatHeldUntil(t *testing.T) {
 	until := time.Date(2026, 12, 18, 4, 40, 7, 999_999_000, time.UTC)
 	for status, want := range map[string]string{
 		store.StatusHeld:      `,"held_until":"2026-12-18T08:40:07+04:00"}`,
-		store.StatusConfirmed: `"end":"2026-12-18T11:00:00+04:00"}`,
-		store.StatusExpired:   `"end":"2026-12-18T11:00:00+04:00"}`,
+		store.StatusConfirmed: `"end":"2026-12-18T11:00:00+04:00","price":null}`,
+		store.StatusExpired:   `"end":"2026-12-18T11:00:00+04:00","price":null}`,
 	} {
 		cat := &fakeCatalog{made: &store.Booking{
 			ID: 3, Status: status, ClubID: 1, CourtIDs: []int64{7, 9}, Start: start, End: start.Add(2 * time.Hour), HeldUntil: &until,

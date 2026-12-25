@@ -19,12 +19,12 @@ import (
 // hold books at the moment now and must succeed.
 func hold(t *testing.T, user, club int64, from, to int, now time.Time, courts ...int64) int64 {
 	t.Helper()
-	id, err := testStore.CreateBooking(context.Background(),
+	made, err := testStore.CreateBooking(context.Background(),
 		NewBooking{user, uuid.New(), club, courts, at(from, 0), at(to, 0)}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return id
+	return made.ID
 }
 
 // A hold keeps its courts for 15 minutes to the second, with nothing running in the background.
@@ -110,12 +110,12 @@ func TestParallelExpire(t *testing.T) {
 		day := time.Duration(round) * 24 * time.Hour
 		var holds []int64
 		for hour := range 6 {
-			id, err := testStore.CreateBooking(context.Background(),
+			made, err := testStore.CreateBooking(context.Background(),
 				NewBooking{anna, uuid.New(), club, courts, at(10+hour, 0).Add(day), at(11+hour, 0).Add(day)}, at(8, 0))
 			if err != nil {
 				t.Fatal(err)
 			}
-			holds = append(holds, id)
+			holds = append(holds, made.ID)
 		}
 		var errs [20]error
 		var wg sync.WaitGroup
@@ -296,12 +296,12 @@ func TestHoldsAgainstModel(t *testing.T) {
 					return alive(o) && request{courts: e.courts, start: e.start, end: e.end}.overlaps(
 						request{courts: o.courts, start: o.start, end: o.end})
 				})
-				var err error
-				e.id, err = testStore.CreateBooking(ctx, NewBooking{user, uuid.New(), club, e.courts, e.start, e.end}, now)
+				made, err := testStore.CreateBooking(ctx, NewBooking{user, uuid.New(), club, e.courts, e.start, e.end}, now)
 				if free && err != nil || !free && !errors.Is(err, ErrTimeTaken) {
 					rt.Fatalf("at %v: book %+v: %v, free in the model: %t", now, e, err, free)
 				}
 				if free {
+					e.id = made.ID
 					model = append(model, e)
 				}
 			case len(model) > 0:

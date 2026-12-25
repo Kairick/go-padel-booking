@@ -35,10 +35,11 @@ func TestCancelBooking(t *testing.T) {
 	court, second := insertCourt(t, club, "Court 1"), insertCourt(t, club, "Court 2")
 	anna, boris := insertUser(t, "Anna"), insertUser(t, "Boris")
 	key := uuid.New()
-	id, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{court, second}, at(12, 0), at(14, 0)}, at(9, 0))
+	made, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{court, second}, at(12, 0), at(14, 0)}, at(9, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
+	id := made.ID
 	if err := setStatus(id, StatusConfirmed); err != nil {
 		t.Fatal(err)
 	}
@@ -104,10 +105,11 @@ func TestParallelCancelAndBook(t *testing.T) {
 	anna, boris := insertUser(t, "Anna"), insertUser(t, "Boris")
 	for round := range 10 {
 		start, end := at(10+round, 0), at(11+round, 0)
-		id, err := testStore.CreateBooking(ctx, NewBooking{anna, uuid.New(), club, []int64{court}, start, end}, at(9, 0))
+		made, err := testStore.CreateBooking(ctx, NewBooking{anna, uuid.New(), club, []int64{court}, start, end}, at(9, 0))
 		if err != nil {
 			t.Fatal(err)
 		}
+		id := made.ID
 		var cancels, books [10]error
 		var wg sync.WaitGroup
 		for i := range 10 {
