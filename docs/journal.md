@@ -521,3 +521,30 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 
 - [owner] Asked whether the client should get the names of the court and the club, not only ids. [agent] The court's name is already in `GET /slots`, which the client reads before booking; the club's name is nowhere, there is no list of clubs. A future "my bookings" will need names, because its client comes without `GET /slots`.
 - [agent → owner] `POST` keeps ids only; `GET /clubs` is a separate task after 2-7 (issue #46). [owner] It should also have the address and a point on the map.
+
+## 2026-12-25 — Stage 2 plan: own bookings before cancelling (issue #47)
+
+- [owner] Asked, on quiz question 3 of 2-5b, whether Anna can look at the list of her bookings. [agent] Not yet, and the plan had a gap: cancelling needs the booking id, and after a lost answer there is nowhere to get it. The list does not replace the key: a repeat is often sent by a program, and from stage 3 ("any 2 free courts") a repeat would book two more courts.
+- [agent → owner] New task 2-6b, `GET /bookings`, after 2-6 and before 2-7.
+
+## 2026-12-25 — Task 2-6 brief: idempotency key (issue #48)
+
+- [agent] Brief: a repeat of an idempotent request changes nothing; for `POST` the client marks its intention with a key, the same in a repeat. Checking for the key before the insert is the same race as double booking, so the database decides, with `UNIQUE`. Options: A a column in `bookings`; B a separate table with the stored answer, as Stripe does; C no key, the same person, court and time is a repeat. Recommended A and a required key.
+- [owner] Chose A. Why: no point in complicating the mechanics here.
+- [owner] The key is required. Why: no reason to leave a hole on purpose; people will book through an interface, hardly with `curl`.
+- [agent → owner] No objection: a repeat gets the same 201; the same key for another booking is 400; the key belongs to the user; a refused request does not take the key.
+
+## 2026-12-25 — Task 2-6: `Idempotency-Key` (issue #48)
+
+- [agent] Migration `000004`: `bookings.idempotency_key uuid NOT NULL`, `UNIQUE (user_id, idempotency_key)`. The same `INSERT` stores the booking and the key. `uuid` is in Go's standard library, no dependency.
+- [agent] The handler looks the key up twice: before the club's rules (a repeat sent after the booking has started must get the booking, not "already started") and after `ErrKeyUsed`, when the same request came in parallel. The price is one more query in every `POST`.
+- [agent] The all-zero UUID is refused: a client that forgot to make a key could send it every time.
+- [agent] Tests: parallel requests with one key for two courts (one booking); the property test now draws keys from a small set (no two bookings with one key, every "repeat" has a stored original); a refusal leaves the key free, equal keys of two users; handler: repeat, repeat after the start, parallel repeat, another club, court, start or length. Mutation check, 16 mutations, each fails a test.
+- [agent] Real scenario with `curl`: the same request twice → the same booking; the same key for another time → 400; a new key for the same time → 409; the connection closed before reading the answer, then a retry → the booking made the first time; 20 parallel requests with one key → 20 equal answers, one booking. Test bookings deleted. `make vet test lint` green.
+
+## 2026-12-25 — Task 2-6: Codex review of PR #49
+
+- [agent] Codex review, 3 findings:
+  1. Real, fixed: the migration failed on a table with bookings. For `user_id` (2-5a) that is right, nobody knows whose they are; a key is only a random number, so old bookings get one each, then the default is dropped. Checked on a throwaway DB with two bookings; a test and a mutation check that a new booking must bring its key.
+  2. Real, not fixed: the first request is still being stored, the slot starts, and a repeat at that moment gets "already started" instead of the booking. Nothing is booked twice and the next repeat gets the booking. A second look-up would only narrow the window: the first request may still be unfinished.
+  3. Real, not fixed: a used key sent for a club that does not exist gets 404, not 400. Both are errors of the client and both are true, nothing is booked.

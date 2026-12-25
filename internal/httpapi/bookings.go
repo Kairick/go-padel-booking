@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"time"
+	"uuid"
 
 	"github.com/Kairick/go-padel-booking/internal/availability"
 	"github.com/Kairick/go-padel-booking/internal/store"
@@ -21,6 +22,7 @@ import (
 type Bookings interface {
 	GetClub(ctx context.Context, id int64) (store.Club, error)
 	CreateBooking(ctx context.Context, req store.NewBooking) (int64, error)
+	BookingByKey(ctx context.Context, userID int64, key uuid.UUID) (store.Booking, error)
 }
 
 // bookingTimeout bounds the database queries of one request, including the
@@ -55,12 +57,18 @@ var bookingTimeErrors = []error{
 }
 
 // createBooking answers POST /clubs/{id}/bookings: the user from X-User-ID
-// books one court for a few hours in a row.
+// books one court for a few hours in a row. A repeat of a request (the same
+// Idempotency-Key) books nothing and gets the first booking again.
 func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := requestUser(r)
 		if !ok {
 			writeError(w, logger, http.StatusUnauthorized, "X-User-ID must be given once, as a positive integer")
+			return
+		}
+		key, ok := idempotencyKey(r)
+		if !ok {
+			writeError(w, logger, http.StatusBadRequest, "Idempotency-Key must be given once, as a UUID")
 			return
 		}
 		clubID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -85,6 +93,31 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 			internalError(w, logger, "create booking: get club", err)
 			return
 		}
+
+		// answerRepeat answers with the booking already made with this key.
+		answerRepeat := func(b store.Booking) {
+			madeHours := int(b.End.Sub(b.Start) / time.Hour) // always whole hours, the database checks it
+			if b.ClubID != clubID || b.CourtID != courtID || !b.Start.Equal(start) || madeHours != hours {
+				writeError(w, logger, http.StatusBadRequest, "this Idempotency-Key was used for another booking")
+				return
+			}
+			zone := club.Schedule.Location
+			writeJSON(w, logger, http.StatusCreated, bookingResponse{
+				ID: b.ID, ClubID: b.ClubID, CourtID: b.CourtID, Start: b.Start.In(zone), End: b.End.In(zone),
+			})
+		}
+		// Before the rules below: a repeat sent a minute after the start of the
+		// booking must get the booking, not "already started".
+		made, err := db.BookingByKey(ctx, userID, key)
+		if err == nil {
+			answerRepeat(made)
+			return
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			internalError(w, logger, "create booking: look up the key", err)
+			return
+		}
+
 		// The rules of the club: opening hours, grid, dates, length.
 		slot, err := availability.BookingTime(club.Schedule, start, hours, now())
 		if slices.ContainsFunc(bookingTimeErrors, func(e error) bool { return errors.Is(err, e) }) {
@@ -98,13 +131,21 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 
 		// Whether the court is free, only the database can say.
 		id, err := db.CreateBooking(ctx, store.NewBooking{
-			UserID: userID, ClubID: clubID, CourtID: courtID, Start: slot.Start, End: slot.End,
+			UserID: userID, Key: key, ClubID: clubID, CourtID: courtID, Start: slot.Start, End: slot.End,
 		})
 		switch {
 		case err == nil:
 			writeJSON(w, logger, http.StatusCreated, bookingResponse{
 				ID: id, ClubID: clubID, CourtID: courtID, Start: slot.Start, End: slot.End,
 			})
+		case errors.Is(err, store.ErrKeyUsed):
+			// The same request came in parallel and was stored after our look-up.
+			made, err := db.BookingByKey(ctx, userID, key)
+			if err != nil {
+				internalError(w, logger, "create booking: look up the used key", err)
+				return
+			}
+			answerRepeat(made)
 		case errors.Is(err, store.ErrTimeTaken):
 			writeError(w, logger, http.StatusConflict, "this time is already taken")
 		case errors.Is(err, store.ErrUnknownUser):
@@ -126,6 +167,17 @@ func requestUser(r *http.Request) (int64, bool) {
 	}
 	id, err := strconv.ParseInt(values[0], 10, 64)
 	return id, err == nil && id > 0
+}
+
+// idempotencyKey reads the key the client made for this booking. The all-zero
+// UUID is refused: it is what a client sends when it forgot to make one.
+func idempotencyKey(r *http.Request) (uuid.UUID, bool) {
+	values := r.Header.Values("Idempotency-Key")
+	if len(values) != 1 {
+		return uuid.UUID{}, false
+	}
+	key, err := uuid.Parse(values[0])
+	return key, err == nil && key != uuid.Nil()
 }
 
 // readBooking reads the body strictly. Its errors are written for the client.

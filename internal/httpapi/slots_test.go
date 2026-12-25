@@ -36,6 +36,10 @@ type fakeCatalog struct {
 
 	bookErr error              // see CreateBooking in bookings_test.go
 	booked  []store.NewBooking // what it was asked to book
+	made    *store.Booking     // the booking already made with the key, nil if none
+	keyErr  error              // error of the look-up by key
+	raced   *store.Booking     // appears between the look-up and CreateBooking
+	keys    []string           // keys looked up, "user/key"
 }
 
 func (f *fakeCatalog) record(ctx context.Context, id int64) {

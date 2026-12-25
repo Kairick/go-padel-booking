@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"uuid"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -21,18 +22,23 @@ var ErrTimeTaken = errors.New("time is already taken")
 // the club and the court, and the client must be told a different thing.
 var ErrUnknownUser = errors.New("unknown user")
 
+// ErrKeyUsed means the user already has a booking with this idempotency key:
+// the request is a repeat. BookingByKey returns that booking.
+var ErrKeyUsed = errors.New("idempotency key is already used")
+
 // NewBooking is what CreateBooking needs: user UserID books one court of a club
 // for [Start, End). A struct, not six parameters: three ids in a row are easy to
 // swap, and the compiler would not notice (↔ keyword arguments).
 type NewBooking struct {
 	UserID     int64
+	Key        uuid.UUID // idempotency key: the same in a repeat of the same request
 	ClubID     int64
 	CourtID    int64
 	Start, End time.Time
 }
 
 // CreateBooking stores the booking and returns its id. Errors: ErrTimeTaken;
-// ErrUnknownUser; ErrNotFound if there is no such club or the club has no such
+// ErrKeyUsed; ErrUnknownUser; ErrNotFound if there is no such club or the club has no such
 // court. Opening hours are not checked here.
 func (s *Store) CreateBooking(ctx context.Context, req NewBooking) (int64, error) {
 	// A booking is two rows, so both are written in one transaction: all or nothing.
@@ -64,10 +70,14 @@ func (s *Store) CreateBooking(ctx context.Context, req NewBooking) (int64, error
 		return 0, fmt.Errorf("create booking: lock court %d: %w", req.CourtID, err)
 	}
 
+	// The key is stored by the same INSERT as the booking: there is no moment when
+	// one exists without the other. A parallel request with the same key waits here
+	// until this transaction ends, then gets ErrKeyUsed (or books, if we rolled back).
 	var id int64
 	var status string
 	err = tx.QueryRow(ctx,
-		`INSERT INTO bookings (club_id, user_id) VALUES ($1, $2) RETURNING id, status`, req.ClubID, req.UserID,
+		`INSERT INTO bookings (club_id, user_id, idempotency_key) VALUES ($1, $2, $3) RETURNING id, status`,
+		req.ClubID, req.UserID, req.Key,
 	).Scan(&id, &status)
 	if err != nil {
 		return 0, fmt.Errorf("create booking: club %d, user %d: %w", req.ClubID, req.UserID, bookingError(err))
@@ -98,8 +108,35 @@ func bookingError(err error) error {
 		return ErrTimeTaken
 	case "bookings_user_fk":
 		return ErrUnknownUser
+	case "bookings_user_key_unique":
+		return ErrKeyUsed
 	}
 	return err
+}
+
+// Booking is a stored booking of one court.
+type Booking struct {
+	ID         int64
+	ClubID     int64
+	CourtID    int64
+	Start, End time.Time
+}
+
+// BookingByKey returns the user's booking made with this idempotency key, or ErrNotFound.
+func (s *Store) BookingByKey(ctx context.Context, userID int64, key uuid.UUID) (Booking, error) {
+	var b Booking
+	err := s.pool.QueryRow(ctx,
+		`SELECT b.id, b.club_id, bc.court_id, bc.starts_at, bc.ends_at
+		 FROM bookings b JOIN booking_courts bc ON bc.booking_id = b.id
+		 WHERE b.user_id = $1 AND b.idempotency_key = $2`, userID, key,
+	).Scan(&b.ID, &b.ClubID, &b.CourtID, &b.Start, &b.End)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Booking{}, fmt.Errorf("booking of user %d by key: %w", userID, ErrNotFound)
+	}
+	if err != nil {
+		return Booking{}, fmt.Errorf("booking of user %d by key: %w", userID, err)
+	}
+	return b, nil
 }
 
 // ListBusy returns the booked time of the club's courts that overlaps during,
