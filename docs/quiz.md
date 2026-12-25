@@ -414,3 +414,16 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. A client saw a free court at 10:00 and books it a minute later. Is success guaranteed? (where to look: tasks 2-1 and 2-3)
    - [owner] Not guaranteed: the check is in the database, for each separate request.
    - [agent] Right: `GET /slots` is a snapshot, it holds nothing for the client. Someone may book within that minute, then the answer is "time taken".
+
+## 2026-12-25 — Task 2-5a: who books
+
+1. User 999999 does not exist. On which line of `CreateBooking` does it come out, and what happens to the court lock? (where to look: `bookings.go`, from `defer` to the first `INSERT`)
+   - [owner] At the error return after `INSERT INTO bookings`; `bookingError` finds `bookings_user_fk` and gives `ErrUnknownUser`.
+   - [agent] Right about the place. The lock was not answered: the deferred `Rollback` runs on this return, ends the transaction, and the court is free for others.
+2. The user does not exist and the court is taken at that time. Which error? (where to look: `bookings.go`, the order of the two `INSERT`s)
+   - [owner] `ErrNotFound`: it comes earlier, before the user is checked by the insert; we look whether there is such a booking.
+   - [agent] No, `ErrUnknownUser`. The first `SELECT` looks for the court, not for a booking: the court exists, so there is no `ErrNotFound`. Then `INSERT INTO bookings` fails on the user; the overlap would be found only by the second `INSERT`, which is not reached. Right in the idea that the first failed check decides. Test case added.
+3. After 2-5b Boris sends `X-User-ID: 1`. Whose booking is it, and what is missing: identification, authentication, authorization? (where to look: the brief, option A)
+   - [owner] Authentication and authorization: we only see that it is user 1, not that it is really them or that they have the rights.
+   - [agent] Right: the booking is Anna's. Authentication is the main gap; authorization ("only your own booking") comes with cancelling in 2-7, and means nothing while anyone can name any user.
+- [owner] Asked whether one-letter names like `b` are normal in Go and hurt readability. [agent] Normal for a small scope and for customary names (`s`, `w`, `r`, `t`); `CreateBooking` is about 55 lines, too long for `b`. [agent → owner] Renamed to `req`.

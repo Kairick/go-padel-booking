@@ -26,12 +26,12 @@ func (a request) equal(b request) bool {
 
 // bookAll sends all requests at once, each in its own goroutine, and returns
 // their errors: errs[i] is the answer to reqs[i], nil means booked.
-func bookAll(club int64, reqs []request) []error {
+func bookAll(user, club int64, reqs []request) []error {
 	errs := make([]error, len(reqs))
 	var wg sync.WaitGroup
 	for i, r := range reqs {
 		wg.Go(func() {
-			_, errs[i] = testStore.CreateBooking(context.Background(), club, r.court, r.start, r.end)
+			_, errs[i] = testStore.CreateBooking(context.Background(), NewBooking{user, club, r.court, r.start, r.end})
 		})
 	}
 	wg.Wait()
@@ -41,7 +41,7 @@ func bookAll(club int64, reqs []request) []error {
 // Many clients want one time: exactly one gets it, the others hear "time taken"
 // and nothing else. Several rounds, because one may pass by luck.
 func TestParallelSameTime(t *testing.T) {
-	club := insertClub(t, "Race", "Asia/Tbilisi", "08:00", "22:00")
+	user, club := insertUser(t, "Anna"), insertClub(t, "Race", "Asia/Tbilisi", "08:00", "22:00")
 	court := insertCourt(t, club, "Court 1")
 	for round := range 10 {
 		reqs := make([]request, 20)
@@ -49,7 +49,7 @@ func TestParallelSameTime(t *testing.T) {
 			reqs[i] = request{court, at(10+2*round, 0), at(12+2*round, 0)}
 		}
 		booked := 0
-		for _, err := range bookAll(club, reqs) {
+		for _, err := range bookAll(user, club, reqs) {
 			switch {
 			case err == nil:
 				booked++
@@ -67,7 +67,7 @@ func TestParallelSameTime(t *testing.T) {
 // time, and does not wait for other courts. Checked directly: without the lock
 // the deadlocks do not show up in every run of TestParallelSameTime.
 func TestCreateBookingWaitsForCourt(t *testing.T) {
-	club := insertClub(t, "Lock", "Asia/Tbilisi", "08:00", "22:00")
+	user, club := insertUser(t, "Anna"), insertClub(t, "Lock", "Asia/Tbilisi", "08:00", "22:00")
 	held, free := insertCourt(t, club, "Court 1"), insertCourt(t, club, "Court 2")
 	tx, err := testStore.pool.Begin(context.Background())
 	if err != nil {
@@ -82,12 +82,12 @@ func TestCreateBookingWaitsForCourt(t *testing.T) {
 	// Its own deadline: if it did wait for the held row, the test would hang.
 	freeCtx, cancelFree := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelFree()
-	if _, err := testStore.CreateBooking(freeCtx, club, free, at(10, 0), at(11, 0)); err != nil {
+	if _, err := testStore.CreateBooking(freeCtx, NewBooking{user, club, free, at(10, 0), at(11, 0)}); err != nil {
 		t.Fatalf("other court: %v", err)
 	}
 	heldCtx, cancelHeld := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancelHeld()
-	_, err = testStore.CreateBooking(heldCtx, club, held, at(10, 0), at(11, 0))
+	_, err = testStore.CreateBooking(heldCtx, NewBooking{user, club, held, at(10, 0), at(11, 0)})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("held court: got %v, want to wait until the deadline", err)
 	}
@@ -96,6 +96,7 @@ func TestCreateBookingWaitsForCourt(t *testing.T) {
 // Whatever is requested in parallel: the DB holds exactly the accepted requests,
 // they do not overlap, and every refused one overlaps an accepted one.
 func TestParallelBookingsProperties(t *testing.T) {
+	user := insertUser(t, "Anna")
 	rapid.Check(t, func(rt *rapid.T) {
 		club := insertClub(t, "Random", "Asia/Tbilisi", "08:00", "22:00")
 		courts := []int64{insertCourt(t, club, "Court 1"), insertCourt(t, club, "Court 2")}
@@ -106,7 +107,7 @@ func TestParallelBookingsProperties(t *testing.T) {
 		}), 2, 12).Draw(rt, "requests")
 
 		var accepted, refused []request
-		for i, err := range bookAll(club, reqs) {
+		for i, err := range bookAll(user, club, reqs) {
 			switch {
 			case err == nil:
 				accepted = append(accepted, reqs[i])

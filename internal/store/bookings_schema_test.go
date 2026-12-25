@@ -16,7 +16,8 @@ func insertBooking(t *testing.T, clubID int64) int64 {
 	t.Helper()
 	var id int64
 	err := testStore.pool.QueryRow(context.Background(),
-		`INSERT INTO bookings (club_id) VALUES ($1) RETURNING id`, clubID).Scan(&id)
+		`INSERT INTO bookings (club_id, user_id) VALUES ($1, $2) RETURNING id`,
+		clubID, insertUser(t, "Any")).Scan(&id)
 	if err != nil {
 		t.Fatalf("insert booking: %v", err)
 	}
@@ -100,6 +101,15 @@ func TestBookingCourtOfAnotherClub(t *testing.T) {
 	err := bookCourt(insertBooking(t, club), foreign, at(10, 0), at(11, 0))
 	if got := violated(t, err); got != "booking_courts_court_fk" {
 		t.Errorf("violated %q, want booking_courts_court_fk", got)
+	}
+}
+
+func TestBookingNeedsUser(t *testing.T) {
+	club := insertClub(t, "Nobody", "Asia/Tbilisi", "08:00", "22:00")
+	_, err := testStore.pool.Exec(context.Background(), `INSERT INTO bookings (club_id) VALUES ($1)`, club)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23502" || pgErr.ColumnName != "user_id" { // not_null_violation
+		t.Errorf("got %v, want user_id to be required", err)
 	}
 }
 

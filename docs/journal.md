@@ -478,3 +478,18 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 
 - [agent] Codex review, 1 finding, real, reproduced: the day was asked for from midnight to midnight, but in some zones the clock changes at midnight and that moment does not exist. `America/Santiago`, 2026-09-05: `time.Date` gave 23:00 as the end of the day, so a booking at 23:00 was not read and its court looked free in a 22:30–23:30 slot (the double booking itself was still impossible). Batumi has no clock changes. → bookings are asked for the club's working hours: new `Schedule.OpenHours`, taken out of `FreeSlots`, which now uses it too; `clubDay` is gone.
 - [agent] Refactoring check: old and new `FreeSlots` compared on the same inputs, six zones, every day of 2026, wrong hours included: 1314000 inputs, 1000899 of them errors, no difference. The test of the asked interval now has the Santiago case. Mutation check: a wrong date and a wrong interval each fail a test; ignoring the error of `OpenHours` survives and is harmless, because `FreeCourts` then returns the same error and the answer is the same 500. Real scenario repeated with `curl`, club 20:00–24:00, last hour booked and cancelled.
+
+## 2026-12-25 — Task 2-5 brief: who books (issue #41)
+
+- [agent] Brief: identification (who you say you are), authentication (proof, 401), authorization (are you allowed, 403); ↔ `Depends(get_current_user)` in FastAPI, in Go a plain function called by the handler. Options: A `X-User-ID` header taken on trust, with a `users` table; B `Authorization: Bearer`, a hash of the token in the DB; C name and phone in the request body, no users. Recommended A.
+- [owner] Chose A for now. Why: in general for proper authorization, but if we move to Bearer later, a simplified version is fine now. [agent] The move is issue #42, at the latest before stage 8 (AWS).
+- [agent → owner] 2-5 split: 2-5a who booked in the DB and in `CreateBooking`, 2-5b the `POST` endpoint, which also reads the header.
+- [owner] Allowed deleting test bookings from the local DB before the migration. [agent] There were none.
+
+## 2026-12-25 — Task 2-5a: `bookings.user_id` (issue #41)
+
+- [agent] Migration `000003`: `users` (name only) and a required `bookings.user_id` with a foreign key. No default, so on a table with bookings the migration fails and changes nothing (checked on a throwaway DB): nobody knows whose they are.
+- [agent] Decisions not in the brief: `CreateBooking` takes a struct `NewBooking` (a sixth parameter would make three ids in a row, easy to swap); an unknown user is its own error `ErrUnknownUser`, found by the name of the violated foreign key, without an extra query. No index on `user_id` yet: no query searches by it.
+- [agent] Tests: the stored user, an unknown user refused with no rows left, a booking without a user rejected by the DB. Mutation check, 5 mutations, each fails a test: wrong user stored, each of the two error mappings removed, no foreign key, optional `user_id`.
+- [agent] Real scenario on the compose DB: migration up, down, up; Anna books 2 hours, Boris the same time → time taken, user 999999 → unknown user; the booking row has Anna's id. Users Anna and Boris left in the local DB for 2-5b, the booking deleted. `make vet test lint` green.
+- [agent] Codex review of PR #43: no findings.
