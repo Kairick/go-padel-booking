@@ -44,6 +44,11 @@ type fakeCatalog struct {
 	mine    []store.UserBooking // see my_bookings_test.go
 	mineErr error
 	mineNow time.Time
+
+	cancelled  store.UserBooking // what CancelBooking returns
+	cancelErr  error
+	cancelArgs string // "user/booking"
+	cancelFrom time.Time
 }
 
 func (f *fakeCatalog) record(ctx context.Context, id int64) {

@@ -28,6 +28,7 @@ func NewRouter(logger *slog.Logger, db Pinger, data Storage, now func() time.Tim
 	mux.HandleFunc("GET /clubs/{id}/slots", slots(logger, data, now))
 	mux.HandleFunc("POST /clubs/{id}/bookings", createBooking(logger, data, now))
 	mux.HandleFunc("GET /bookings", myBookings(logger, data, now))
+	mux.HandleFunc("POST /bookings/{id}/cancel", cancelBooking(logger, data, now))
 	// Outer to inner: log every request, turn panics into 500, route.
 	return logRequests(logger, recoverPanics(logger, mux))
 }
