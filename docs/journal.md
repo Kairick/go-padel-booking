@@ -597,3 +597,5 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Migration `000005`: `address`, `latitude`, `longitude` with range checks; `clubs_point_both_or_none` refuses half a point. `GetClub` and the new `ListClubs` share one list of columns and one `scanClub`.
 - [agent] One club with a bad time zone fails the whole list with 500, like `GET /bookings`: a club that silently disappears would be harder to notice. The old test that makes such clubs now deletes them, because the test database is shared.
 - [agent] Checks: 16 mutations, each fails a test. A run with `-count=3` found a bug in my own test (it also counted its clubs from the previous run), fixed. Real scenario: migration up, down, up; `curl /clubs` without places and with a full one; half a point refused by the database; `POST /clubs` → 405; `GET /slots` still answers. The test club is deleted. `make vet test lint` green.
+- [agent] Codex review of PR #53: no findings.
+- [agent → owner] A club with a bad time zone keeps failing the whole list with 500.

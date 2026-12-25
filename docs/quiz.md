@@ -478,3 +478,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. The `UPDATE` changes only `bookings`, the busy time is in `booking_courts`. Why is the court free? (where to look: migration `000002`, the foreign key)
    - [owner] Because of `ON UPDATE CASCADE`.
    - [agent] Right: the database copies the new status to `booking_courts`, and the exclusion constraint and `ListBusy` skip cancelled rows.
+
+## 2026-12-25 — Task 2-8: `GET /clubs`
+
+1. `latitude = 41.6`, `longitude` is `NULL`. Does `clubs_longitude_range` let the row through? Which check stops it and why? (where to look: `migrations/000005_add_club_address.up.sql:10-15`)
+   - [owner] `clubs_point_both_or_none` returns an error.
+   - [agent] Right. The part not answered: `clubs_longitude_range` lets it through, because `NULL BETWEEN -180 AND 180` is `NULL`, and a `CHECK` refuses only `false`. `IS NULL` always gives true or false, so `(latitude IS NULL) = (longitude IS NULL)` is `false` here.
+2. `lat, lon` in `scanClub` are `float64`, not `*float64`. What happens to a club without a point? Why is "let it be 0, 0" bad? (where to look: `internal/store/store.go:61`, `:75`, `internal/httpapi/clubs_test.go:40`)
+   - [owner] Zeros are passed and the coordinates become 0, 0; that is the pole or something like it, a wrong place.
+   - [agent] Half right. There are no zeros: pgx refuses to put `NULL` into a `float64`, `Scan` returns an error, and the whole list answers 500 (checked by running it). Why 0, 0 is bad is right: it is a real place, though not a pole but the ocean off West Africa, where the equator meets the Greenwich meridian. The client could not tell "not known" from it.
+3. Why `id` in `ORDER BY name, id`? (where to look: `internal/store/store.go:96`)
+   - [owner] Probably to separate clubs with the same name.
+   - [agent] Right: without `id` the order of equal names is not defined and may change from request to request.
