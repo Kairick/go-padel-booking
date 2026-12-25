@@ -266,6 +266,7 @@ func TestCreateBookingDatabaseErrors(t *testing.T) {
 		log    string // the cause of a 500, only in the log
 	}{
 		{"time taken", &fakeCatalog{bookErr: store.ErrTimeTaken}, 409, "already taken", ""},
+		{"no price", &fakeCatalog{bookErr: store.ErrNoPrice}, 409, "it has no price", ""},
 		{"unknown user", &fakeCatalog{bookErr: store.ErrUnknownUser}, 401, "unknown user", ""},
 		{"no such court", &fakeCatalog{bookErr: store.ErrNotFound}, 404, "no such court", ""},
 		{"booking fails", &fakeCatalog{bookErr: secret}, 500, "internal error", "secret detail"},
