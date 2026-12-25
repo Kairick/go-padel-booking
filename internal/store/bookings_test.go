@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 	"time"
+	"uuid"
 )
 
 func TestCreateBooking(t *testing.T) {
@@ -12,7 +13,7 @@ func TestCreateBooking(t *testing.T) {
 	court := insertCourt(t, club, "Court 1")
 	insertUser(t, "Someone else")
 	user := insertUser(t, "Anna")
-	id, err := testStore.CreateBooking(context.Background(), NewBooking{user, club, court, at(10, 0), at(12, 0)})
+	id, err := testStore.CreateBooking(context.Background(), NewBooking{user, uuid.New(), club, court, at(10, 0), at(12, 0)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,13 +40,13 @@ func TestCreateBookingRefused(t *testing.T) {
 	court := insertCourt(t, club, "Court 1")
 	foreign := insertCourt(t, insertClub(t, "Other", "Asia/Tbilisi", "08:00", "22:00"), "Court 1")
 	user := insertUser(t, "Anna")
-	if _, err := testStore.CreateBooking(context.Background(), NewBooking{user, club, court, at(10, 0), at(12, 0)}); err != nil {
+	if _, err := testStore.CreateBooking(context.Background(), NewBooking{user, uuid.New(), club, court, at(10, 0), at(12, 0)}); err != nil {
 		t.Fatal(err)
 	}
 
 	other := insertClub(t, "Busy", "Asia/Tbilisi", "08:00", "22:00")
 	foreignBusy := insertCourt(t, other, "Court 1")
-	if _, err := testStore.CreateBooking(context.Background(), NewBooking{user, other, foreignBusy, at(15, 0), at(16, 0)}); err != nil {
+	if _, err := testStore.CreateBooking(context.Background(), NewBooking{user, uuid.New(), other, foreignBusy, at(15, 0), at(16, 0)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -55,14 +56,14 @@ func TestCreateBookingRefused(t *testing.T) {
 		req  NewBooking
 		want error
 	}{
-		{"time taken", NewBooking{user, club, court, at(11, 0), at(13, 0)}, ErrTimeTaken},
-		{"no such court", NewBooking{user, club, -1, at(15, 0), at(16, 0)}, ErrNotFound},
-		{"court of another club", NewBooking{user, club, foreign, at(15, 0), at(16, 0)}, ErrNotFound},
-		{"court of another club, busy there", NewBooking{user, club, foreignBusy, at(15, 0), at(16, 0)}, ErrNotFound},
-		{"no such club", NewBooking{user, -1, court, at(15, 0), at(16, 0)}, ErrNotFound},
-		{"no such user", NewBooking{-1, club, court, at(15, 0), at(16, 0)}, ErrUnknownUser},
-		{"no such user, time taken", NewBooking{-1, club, court, at(11, 0), at(13, 0)}, ErrUnknownUser},
-		{"90 minutes", NewBooking{user, club, court, at(15, 0), at(16, 30)}, errOther},
+		{"time taken", NewBooking{user, uuid.New(), club, court, at(11, 0), at(13, 0)}, ErrTimeTaken},
+		{"no such court", NewBooking{user, uuid.New(), club, -1, at(15, 0), at(16, 0)}, ErrNotFound},
+		{"court of another club", NewBooking{user, uuid.New(), club, foreign, at(15, 0), at(16, 0)}, ErrNotFound},
+		{"court of another club, busy there", NewBooking{user, uuid.New(), club, foreignBusy, at(15, 0), at(16, 0)}, ErrNotFound},
+		{"no such club", NewBooking{user, uuid.New(), -1, court, at(15, 0), at(16, 0)}, ErrNotFound},
+		{"no such user", NewBooking{-1, uuid.New(), club, court, at(15, 0), at(16, 0)}, ErrUnknownUser},
+		{"no such user, time taken", NewBooking{-1, uuid.New(), club, court, at(11, 0), at(13, 0)}, ErrUnknownUser},
+		{"90 minutes", NewBooking{user, uuid.New(), club, court, at(15, 0), at(16, 30)}, errOther},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -99,4 +100,46 @@ func countBookings(t *testing.T) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+func TestIdempotencyKey(t *testing.T) {
+	ctx := context.Background()
+	club := insertClub(t, "Repeat", "Asia/Tbilisi", "08:00", "22:00")
+	court := insertCourt(t, club, "Court 1")
+	anna, boris := insertUser(t, "Anna"), insertUser(t, "Boris")
+	key := uuid.New()
+
+	// Not used yet, also after a refusal: the key is free for another try.
+	if _, err := testStore.CreateBooking(ctx, NewBooking{boris, uuid.New(), club, court, at(10, 0), at(11, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, court, at(10, 0), at(11, 0)}); !errors.Is(err, ErrTimeTaken) {
+		t.Fatalf("got %v, want ErrTimeTaken", err)
+	}
+	if _, err := testStore.BookingByKey(ctx, anna, key); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after a refusal: got %v, want ErrNotFound", err)
+	}
+
+	id, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, court, at(12, 0), at(14, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, court, at(12, 0), at(14, 0)}); !errors.Is(err, ErrKeyUsed) {
+		t.Errorf("repeat: got %v, want ErrKeyUsed", err)
+	}
+	b, err := testStore.BookingByKey(ctx, anna, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.ID != id || b.ClubID != club || b.CourtID != court || !b.Start.Equal(at(12, 0)) || !b.End.Equal(at(14, 0)) {
+		t.Errorf("got %+v, want booking %d", b, id)
+	}
+
+	// Another user's equal key is another booking.
+	if _, err := testStore.BookingByKey(ctx, boris, key); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Boris sees Anna's booking: %v", err)
+	}
+	if _, err := testStore.CreateBooking(ctx, NewBooking{boris, key, club, court, at(15, 0), at(16, 0)}); err != nil {
+		t.Errorf("Boris with the same key: %v", err)
+	}
 }

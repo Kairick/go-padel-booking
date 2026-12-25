@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/Kairick/go-padel-booking/internal/availability"
 	"github.com/Kairick/go-padel-booking/internal/store"
@@ -20,16 +21,39 @@ import (
 func (f *fakeCatalog) CreateBooking(ctx context.Context, req store.NewBooking) (int64, error) {
 	f.record(ctx, req.ClubID)
 	f.booked = append(f.booked, req)
+	if f.raced != nil {
+		f.made = f.raced
+		return 0, fmt.Errorf("create booking: %w", store.ErrKeyUsed)
+	}
 	if f.bookErr != nil {
 		return 0, fmt.Errorf("create booking: %w", f.bookErr) // wrapped, as the store does
 	}
 	return 15, nil
 }
 
+func (f *fakeCatalog) BookingByKey(ctx context.Context, userID int64, key uuid.UUID) (store.Booking, error) {
+	f.record(ctx, 1)
+	f.keys = append(f.keys, fmt.Sprintf("%d/%s", userID, key))
+	if f.keyErr != nil {
+		return store.Booking{}, f.keyErr
+	}
+	if f.made == nil {
+		return store.Booking{}, fmt.Errorf("booking by key: %w", store.ErrNotFound)
+	}
+	return *f.made, nil
+}
+
+const testKey = "6f1c2a9e-3b0d-4c55-9a51-0d7f3f1f2b10"
+
 const goodBooking = `{"court_id":7,"start":"2026-12-18T09:00:00+04:00","hours":2}`
 
-// postBooking sends a booking to club 1, open 08:00–12:00 in Batumi, at 08:30 on 2026-12-18.
+// postBooking sends a booking with testKey to club 1, open 08:00–12:00 in Batumi, at 08:30 on 2026-12-18.
 func postBooking(t *testing.T, cat *fakeCatalog, path, body string, users ...string) (*httptest.ResponseRecorder, string) {
+	t.Helper()
+	return postBookingAt(t, 8, 30, cat, path, body, []string{testKey}, users...)
+}
+
+func postBookingAt(t *testing.T, hour, minute int, cat *fakeCatalog, path, body string, keys []string, users ...string) (*httptest.ResponseRecorder, string) {
 	t.Helper()
 	tbilisi, err := time.LoadLocation("Asia/Tbilisi")
 	if err != nil {
@@ -38,10 +62,13 @@ func postBooking(t *testing.T, cat *fakeCatalog, path, body string, users ...str
 	if cat.club.ID == 0 {
 		cat.club = store.Club{ID: 1, Schedule: availability.Schedule{Location: tbilisi, Open: 8 * time.Hour, Close: 12 * time.Hour}}
 	}
-	clock := func() time.Time { return time.Date(2026, 12, 18, 8, 30, 0, 0, tbilisi) }
+	clock := func() time.Time { return time.Date(2026, 12, 18, hour, minute, 0, 0, tbilisi) }
 	var logs bytes.Buffer
 	router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, cat, clock)
 	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	for _, k := range keys {
+		r.Header.Add("Idempotency-Key", k)
+	}
 	for _, u := range users {
 		r.Header.Add("X-User-ID", u)
 	}
@@ -65,7 +92,7 @@ func TestCreateBooking(t *testing.T) {
 			t.Fatalf("%d bookings, want 1", len(cat.booked))
 		}
 		b := cat.booked[0]
-		if b.UserID != 42 || b.ClubID != 1 || b.CourtID != 7 ||
+		if b.UserID != 42 || b.Key != uuid.MustParse(testKey) || b.ClubID != 1 || b.CourtID != 7 ||
 			b.Start.UTC().Hour() != 5 || b.End.Sub(b.Start) != 2*time.Hour {
 			t.Errorf("booked %+v", b)
 		}
@@ -112,12 +139,12 @@ func TestCreateBookingRefused(t *testing.T) {
 		{"huge tail", path, goodBooking + strings.Repeat(" ", maxBody), []string{"1"}, 400, "too large", 0},
 
 		{"no such club", "/clubs/2/bookings", goodBooking, []string{"1"}, 404, "club not found", 1},
-		{"zero hours", path, with(":2}", ":0}"), []string{"1"}, 400, availability.ErrBadHours.Error(), 1},
-		{"yesterday", path, with("12-18", "12-17"), []string{"1"}, 400, availability.ErrDateInPast.Error(), 1},
-		{"a week ahead", path, with("12-18", "12-25"), []string{"1"}, 400, availability.ErrDateTooFarAway.Error(), 1},
-		{"already started", path, with("T09", "T08"), []string{"1"}, 400, availability.ErrAlreadyStarted.Error(), 1},
-		{"off the grid", path, with("09:00:00", "09:30:00"), []string{"1"}, 400, availability.ErrNotSlotStart.Error(), 1},
-		{"past closing", path, with("T09", "T11"), []string{"1"}, 400, availability.ErrPastClosing.Error(), 1},
+		{"zero hours", path, with(":2}", ":0}"), []string{"1"}, 400, availability.ErrBadHours.Error(), 2},
+		{"yesterday", path, with("12-18", "12-17"), []string{"1"}, 400, availability.ErrDateInPast.Error(), 2},
+		{"a week ahead", path, with("12-18", "12-25"), []string{"1"}, 400, availability.ErrDateTooFarAway.Error(), 2},
+		{"already started", path, with("T09", "T08"), []string{"1"}, 400, availability.ErrAlreadyStarted.Error(), 2},
+		{"off the grid", path, with("09:00:00", "09:30:00"), []string{"1"}, 400, availability.ErrNotSlotStart.Error(), 2},
+		{"past closing", path, with("T09", "T11"), []string{"1"}, 400, availability.ErrPastClosing.Error(), 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -126,6 +153,64 @@ func TestCreateBookingRefused(t *testing.T) {
 			checkError(t, rec, tt.status, tt.msg)
 			if cat.calls != tt.calls || len(cat.booked) != 0 {
 				t.Errorf("%d queries, %d bookings; want %d and 0", cat.calls, len(cat.booked), tt.calls)
+			}
+		})
+	}
+}
+
+func TestCreateBookingKeyRequired(t *testing.T) {
+	for _, keys := range [][]string{
+		nil, {""}, {"abc"}, {"00000000-0000-0000-0000-000000000000"}, {testKey, testKey},
+	} {
+		cat := &fakeCatalog{}
+		rec, _ := postBookingAt(t, 8, 30, cat, "/clubs/1/bookings", goodBooking, keys, "1")
+		checkError(t, rec, 400, "Idempotency-Key must be given once")
+		if cat.calls != 0 {
+			t.Errorf("keys %q: %d queries, want 0", keys, cat.calls)
+		}
+	}
+}
+
+// A repeat gets the first booking and books nothing, also when the time has
+// started since, or when both requests came in parallel.
+func TestCreateBookingRepeat(t *testing.T) {
+	start := time.Date(2026, 12, 18, 5, 0, 0, 0, time.UTC) // 09:00 in Batumi; the database may give any zone
+	made := store.Booking{ID: 3, ClubID: 1, CourtID: 7, Start: start, End: start.Add(2 * time.Hour)}
+	change := func(f func(b *store.Booking)) *store.Booking { b := made; f(&b); return &b }
+	const same = `{"id":3,"club_id":1,"court_id":7,"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
+	tests := []struct {
+		name   string
+		cat    *fakeCatalog
+		hour   int // now
+		same   bool
+		booked int // calls of CreateBooking
+	}{
+		{"repeat", &fakeCatalog{made: &made}, 8, true, 0},
+		{"repeat after the start", &fakeCatalog{made: &made}, 10, true, 0},
+		{"parallel repeat", &fakeCatalog{raced: &made}, 8, true, 1},
+		{"other club", &fakeCatalog{made: change(func(b *store.Booking) { b.ClubID = 2 })}, 8, false, 0},
+		{"other court", &fakeCatalog{made: change(func(b *store.Booking) { b.CourtID = 8 })}, 8, false, 0},
+		{"other start", &fakeCatalog{made: change(func(b *store.Booking) {
+			b.Start, b.End = b.Start.Add(time.Hour), b.End.Add(time.Hour)
+		})}, 8, false, 0},
+		{"other length", &fakeCatalog{made: change(func(b *store.Booking) { b.End = b.End.Add(time.Hour) })}, 8, false, 0},
+		{"parallel, other court", &fakeCatalog{raced: change(func(b *store.Booking) { b.CourtID = 8 })}, 8, false, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec, _ := postBookingAt(t, tt.hour, 30, tt.cat, "/clubs/1/bookings", goodBooking, []string{testKey}, "42")
+			if !tt.same {
+				checkError(t, rec, 400, "used for another booking")
+			} else if rec.Code != http.StatusCreated || rec.Body.String() != same {
+				t.Errorf("got %d %s, want 201 %s", rec.Code, rec.Body, same)
+			}
+			if len(tt.cat.booked) != tt.booked {
+				t.Errorf("CreateBooking called %d times, want %d", len(tt.cat.booked), tt.booked)
+			}
+			for _, k := range tt.cat.keys {
+				if k != "42/"+testKey {
+					t.Errorf("looked up %s", k)
+				}
 			}
 		})
 	}
@@ -146,6 +231,7 @@ func TestCreateBookingDatabaseErrors(t *testing.T) {
 		{"unknown user", &fakeCatalog{bookErr: store.ErrUnknownUser}, 401, "unknown user", ""},
 		{"no such court", &fakeCatalog{bookErr: store.ErrNotFound}, 404, "no such court", ""},
 		{"booking fails", &fakeCatalog{bookErr: secret}, 500, "internal error", "secret detail"},
+		{"look-up by key fails", &fakeCatalog{keyErr: secret}, 500, "internal error", "secret detail"},
 		{"club fails", &fakeCatalog{clubErr: secret}, 500, "internal error", "secret detail"},
 		{"bad schedule", &fakeCatalog{club: badHours}, 500, "internal error", "check time"},
 	}
