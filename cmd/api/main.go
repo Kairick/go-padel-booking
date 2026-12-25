@@ -49,7 +49,10 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		Handler: httpapi.NewRouter(logger, pool, store.New(pool), time.Now),
 		// Without it a client can hold a connection open by sending headers slowly (Slowloris).
 		ReadHeaderTimeout: 5 * time.Second,
-		// Closes idle keep-alive connections; with it and ReadTimeout both zero they live forever.
+		// The whole request, body included: without it a client that sends half of a
+		// body holds the connection and the handler forever (Codex review of PR #45).
+		ReadTimeout: 10 * time.Second,
+		// Closes idle keep-alive connections.
 		IdleTimeout: 60 * time.Second,
 	}
 	// Bind the port first, so "listening" is logged only when it is really true.

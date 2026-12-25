@@ -427,3 +427,16 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
    - [owner] Authentication and authorization: we only see that it is user 1, not that it is really them or that they have the rights.
    - [agent] Right: the booking is Anna's. Authentication is the main gap; authorization ("only your own booking") comes with cancelling in 2-7, and means nothing while anyone can name any user.
 - [owner] Asked whether one-letter names like `b` are normal in Go and hurt readability. [agent] Normal for a small scope and for customary names (`s`, `w`, `r`, `t`); `CreateBooking` is about 55 lines, too long for `b`. [agent → owner] Renamed to `req`.
+
+## 2026-12-25 — Task 2-5b: `POST /clubs/{id}/bookings`
+
+1. One client sends `"hours": 0`, another does not send `hours`. What does each get, at which step? (where to look: `readBooking`, the `BookingTime` call, `booking.go`)
+   - [owner] At first they look the same, but 0 is not `nil`: not sent → "hours is required", 0 gets to the check of the hours and fails there.
+   - [agent] Right, worked out from the pointer. Both are 400; the texts differ: "hours is required" before any query, "a booking is 1 to 3 hours long" after the club is loaded. The decoder leaves the pointer `nil` when the field is absent and points it at 0 when 0 is sent.
+2. User 999 asks for 03:00, when the club is closed. 400 or 401? (where to look: the order of calls in `createBooking`)
+   - [owner] 401, `requestUser` is checked first.
+   - [agent] No, 400 "no slot starts at this time" (checked with `curl`). `requestUser` checks only the form of the header, and 999 is a good number. That there is no such user is found by the foreign key in `CreateBooking`, which is not reached.
+3. The booking is stored, the answer is lost, Anna sends the same request again. What does she get and think? (where to look: the `ErrTimeTaken` case)
+   - [owner] 409, and she understands that the booking was already made.
+   - [agent] 409 is right. But the text is the same as when somebody else took the time, so she cannot tell and may book another time: two bookings. This is what the idempotency key of 2-6 is for.
+- [owner] Surprised that most of the code is error handling, very unusual. [agent] In Python the same outcomes exist, but they are hidden in exceptions, pydantic and FastAPI's handlers; in Go each is a visible `if err != nil`.

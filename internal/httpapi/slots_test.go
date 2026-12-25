@@ -33,6 +33,9 @@ type fakeCatalog struct {
 	ids       []int64
 	deadlines []time.Time // zero time: the context had no deadline
 	during    availability.Interval
+
+	bookErr error              // see CreateBooking in bookings_test.go
+	booked  []store.NewBooking // what it was asked to book
 }
 
 func (f *fakeCatalog) record(ctx context.Context, id int64) {
