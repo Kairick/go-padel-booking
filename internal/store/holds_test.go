@@ -38,6 +38,17 @@ func TestHoldExpires(t *testing.T) {
 	otherTime := hold(t, anna, club, 12, 13, at(9, 0), two)
 	otherCourt := hold(t, anna, club, 10, 12, at(8, 59), three)
 
+	key := uuid.New()
+	if _, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{one}, at(18, 0), at(19, 0)}, at(9, 0)); err != nil {
+		t.Fatal(err)
+	}
+	// Nobody has needed the court since, but a repeat of the request must not say "held".
+	for now, status := range map[time.Time]string{at(9, 15).Add(-time.Second): StatusHeld, at(9, 15): StatusExpired} {
+		if b, err := testStore.BookingByKey(ctx, anna, key, now); err != nil || b.Status != status {
+			t.Errorf("by key at %v: got %+v, %v, want %s", now, b, err, status)
+		}
+	}
+
 	want := NewBooking{boris, uuid.New(), club, []int64{two}, at(11, 0), at(12, 0)}
 	last := at(9, 15).Add(-time.Second)
 	if _, err := testStore.CreateBooking(ctx, want, last); !errors.Is(err, ErrTimeTaken) {

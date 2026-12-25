@@ -132,7 +132,7 @@ func TestIdempotencyKey(t *testing.T) {
 	if _, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{court}, at(10, 0), at(11, 0)}, at(9, 0)); !errors.Is(err, ErrTimeTaken) {
 		t.Fatalf("got %v, want ErrTimeTaken", err)
 	}
-	if _, err := testStore.BookingByKey(ctx, anna, key); !errors.Is(err, ErrNotFound) {
+	if _, err := testStore.BookingByKey(ctx, anna, key, at(9, 0)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("after a refusal: got %v, want ErrNotFound", err)
 	}
 
@@ -143,7 +143,7 @@ func TestIdempotencyKey(t *testing.T) {
 	if _, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{court}, at(12, 0), at(14, 0)}, at(9, 0)); !errors.Is(err, ErrKeyUsed) {
 		t.Errorf("repeat: got %v, want ErrKeyUsed", err)
 	}
-	b, err := testStore.BookingByKey(ctx, anna, key)
+	b, err := testStore.BookingByKey(ctx, anna, key, at(9, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestIdempotencyKey(t *testing.T) {
 	}
 
 	// Another user's equal key is another booking.
-	if _, err := testStore.BookingByKey(ctx, boris, key); !errors.Is(err, ErrNotFound) {
+	if _, err := testStore.BookingByKey(ctx, boris, key, at(9, 0)); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Boris sees Anna's booking: %v", err)
 	}
 	if _, err := testStore.CreateBooking(ctx, NewBooking{boris, key, club, []int64{court}, at(15, 0), at(16, 0)}, at(9, 0)); err != nil {

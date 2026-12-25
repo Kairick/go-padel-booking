@@ -180,13 +180,16 @@ type Booking struct {
 }
 
 // BookingByKey returns the user's booking made with this idempotency key, or ErrNotFound.
-func (s *Store) BookingByKey(ctx context.Context, userID int64, key uuid.UUID) (Booking, error) {
+// A hold overdue at the moment now is returned as expired, though the database may
+// still say held: nobody has needed its courts yet (expireHolds).
+func (s *Store) BookingByKey(ctx context.Context, userID int64, key uuid.UUID, now time.Time) (Booking, error) {
 	var b Booking
 	err := s.pool.QueryRow(ctx,
-		`SELECT b.id, b.status, b.club_id, array_agg(bc.court_id ORDER BY bc.court_id), bc.starts_at, bc.ends_at
+		`SELECT b.id, CASE WHEN b.status = 'held' AND b.held_until <= $3 THEN 'expired' ELSE b.status END,
+			b.club_id, array_agg(bc.court_id ORDER BY bc.court_id), bc.starts_at, bc.ends_at
 		 FROM bookings b JOIN booking_courts bc ON bc.booking_id = b.id
 		 WHERE b.user_id = $1 AND b.idempotency_key = $2
-		 GROUP BY b.id, bc.starts_at, bc.ends_at`, userID, key,
+		 GROUP BY b.id, bc.starts_at, bc.ends_at`, userID, key, now,
 	).Scan(&b.ID, &b.Status, &b.ClubID, &b.CourtIDs, &b.Start, &b.End)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Booking{}, fmt.Errorf("booking of user %d by key: %w", userID, ErrNotFound)

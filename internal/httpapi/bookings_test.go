@@ -33,8 +33,9 @@ func (f *fakeCatalog) CreateBooking(ctx context.Context, req store.NewBooking, n
 	return 15, nil
 }
 
-func (f *fakeCatalog) BookingByKey(ctx context.Context, userID int64, key uuid.UUID) (store.Booking, error) {
+func (f *fakeCatalog) BookingByKey(ctx context.Context, userID int64, key uuid.UUID, now time.Time) (store.Booking, error) {
 	f.record(ctx, 1)
+	f.keyNow = now
 	f.keys = append(f.keys, fmt.Sprintf("%d/%s", userID, key))
 	if f.keyErr != nil {
 		return store.Booking{}, f.keyErr
@@ -220,6 +221,9 @@ func TestCreateBookingRepeat(t *testing.T) {
 			}
 			if len(tt.cat.booked) != tt.booked {
 				t.Errorf("CreateBooking called %d times, want %d", len(tt.cat.booked), tt.booked)
+			}
+			if now := tt.cat.keyNow.UTC(); now.Hour() != tt.hour-4 || now.Minute() != 30 {
+				t.Errorf("looked up at %v, want the clock of the request", now)
 			}
 			for _, k := range tt.cat.keys {
 				if k != "42/"+testKey {

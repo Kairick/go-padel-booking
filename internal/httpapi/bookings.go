@@ -23,7 +23,7 @@ import (
 type Bookings interface {
 	GetClub(ctx context.Context, id int64) (store.Club, error)
 	CreateBooking(ctx context.Context, req store.NewBooking, now time.Time) (int64, error)
-	BookingByKey(ctx context.Context, userID int64, key uuid.UUID) (store.Booking, error)
+	BookingByKey(ctx context.Context, userID int64, key uuid.UUID, now time.Time) (store.Booking, error)
 }
 
 // bookingTimeout bounds the database queries of one request, including the
@@ -111,9 +111,10 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 				ID: b.ID, Status: b.Status, ClubID: b.ClubID, CourtIDs: b.CourtIDs, Start: b.Start.In(zone), End: b.End.In(zone),
 			})
 		}
+		reqNow := now() // one reading of the clock for all the checks and the hold
 		// Before the rules below: a repeat sent a minute after the start of the
 		// booking must get the booking, not "already started".
-		made, err := db.BookingByKey(ctx, userID, key)
+		made, err := db.BookingByKey(ctx, userID, key, reqNow)
 		if err == nil {
 			answerRepeat(made)
 			return
@@ -124,7 +125,6 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 		}
 
 		// The rules of the club: opening hours, grid, dates, length.
-		reqNow := now() // one reading: the hold is counted from the moment of this check
 		slot, err := availability.BookingTime(club.Schedule, start, hours, reqNow)
 		if slices.ContainsFunc(bookingTimeErrors, func(e error) bool { return errors.Is(err, e) }) {
 			writeError(w, logger, http.StatusBadRequest, err.Error())
@@ -146,7 +146,7 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 			})
 		case errors.Is(err, store.ErrKeyUsed):
 			// The same request came in parallel and was stored after our look-up.
-			made, err := db.BookingByKey(ctx, userID, key)
+			made, err := db.BookingByKey(ctx, userID, key, reqNow)
 			if err != nil {
 				internalError(w, logger, "create booking: look up the used key", err)
 				return

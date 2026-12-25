@@ -35,6 +35,7 @@ type fakeCatalog struct {
 	during    availability.Interval
 	busyNow   time.Time // the clock given to ListBusy
 	bookedNow time.Time // and to CreateBooking
+	keyNow    time.Time // and to BookingByKey
 
 	bookErr error              // see CreateBooking in bookings_test.go
 	booked  []store.NewBooking // what it was asked to book

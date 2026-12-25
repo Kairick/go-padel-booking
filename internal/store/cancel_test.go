@@ -86,7 +86,7 @@ func TestCancelBooking(t *testing.T) {
 		}
 	}
 	// The key of the cancelled booking still finds it, with its status.
-	if made, err := testStore.BookingByKey(ctx, anna, key); err != nil || made.ID != id || made.Status != StatusCancelled {
+	if made, err := testStore.BookingByKey(ctx, anna, key, at(9, 0)); err != nil || made.ID != id || made.Status != StatusCancelled {
 		t.Errorf("by key: got %+v, %v", made, err)
 	}
 	// The time is free for others, on both courts.
