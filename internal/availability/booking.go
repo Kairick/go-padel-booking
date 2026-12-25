@@ -10,6 +10,10 @@ import (
 // americano, and nobody takes a court for the whole day in one go.
 const MaxHours = 3
 
+// CancelBefore is how long before its start a booking can still be cancelled.
+// Owner's decision: later the club has no time to sell the court again.
+const CancelBefore = time.Hour
+
 // Errors of BookingTime, together with those of CheckDate: the client's mistake.
 var (
 	ErrBadHours       = errors.New("a booking is 1 to 3 hours long")

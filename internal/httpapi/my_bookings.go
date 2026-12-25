@@ -5,14 +5,17 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
+	"github.com/Kairick/go-padel-booking/internal/availability"
 	"github.com/Kairick/go-padel-booking/internal/store"
 )
 
-// UserBookings is what the myBookings handler needs from the database.
+// UserBookings is what the handlers under /bookings need from the database.
 type UserBookings interface {
 	ListUserBookings(ctx context.Context, userID int64, now time.Time) ([]store.UserBooking, error)
+	CancelBooking(ctx context.Context, userID, id int64, startsFrom time.Time) (store.UserBooking, error)
 }
 
 type myBookingsResponse struct {
@@ -62,15 +65,52 @@ func myBookings(logger *slog.Logger, db UserBookings, now func() time.Time) http
 
 		resp := myBookingsResponse{Bookings: make([]myBookingJSON, 0, len(list))}
 		for _, b := range list {
-			resp.Bookings = append(resp.Bookings, myBookingJSON{
-				ID:     b.ID,
-				Status: b.Status,
-				Club:   clubJSON{ID: b.ClubID, Name: b.ClubName, Timezone: b.Location.String()},
-				Court:  courtJSON{ID: b.CourtID, Name: b.CourtName},
-				Start:  b.Start.In(b.Location),
-				End:    b.End.In(b.Location),
-			})
+			resp.Bookings = append(resp.Bookings, toMyBooking(b))
 		}
 		writeJSON(w, logger, http.StatusOK, resp)
+	}
+}
+
+func toMyBooking(b store.UserBooking) myBookingJSON {
+	return myBookingJSON{
+		ID:     b.ID,
+		Status: b.Status,
+		Club:   clubJSON{ID: b.ClubID, Name: b.ClubName, Timezone: b.Location.String()},
+		Court:  courtJSON{ID: b.CourtID, Name: b.CourtName},
+		Start:  b.Start.In(b.Location),
+		End:    b.End.In(b.Location),
+	}
+}
+
+// cancelBooking answers POST /bookings/{id}/cancel with the cancelled booking.
+// A repeat gets the same answer, so no idempotency key is needed here.
+func cancelBooking(logger *slog.Logger, db UserBookings, now func() time.Time) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := requestUser(r)
+		if !ok {
+			writeError(w, logger, http.StatusUnauthorized, badUserHeader)
+			return
+		}
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			writeError(w, logger, http.StatusBadRequest, "booking id must be a positive integer")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), bookingTimeout)
+		defer cancel()
+		b, err := db.CancelBooking(ctx, userID, id, now().Add(availability.CancelBefore))
+		switch {
+		case err == nil:
+			writeJSON(w, logger, http.StatusOK, toMyBooking(b))
+		case errors.Is(err, store.ErrTooLate):
+			writeError(w, logger, http.StatusConflict, "a booking can be cancelled at least 1 hour before it starts")
+		case errors.Is(err, store.ErrUnknownUser):
+			writeError(w, logger, http.StatusUnauthorized, "unknown user")
+		case errors.Is(err, store.ErrNotFound):
+			// Also for somebody else's booking: 403 would say that it exists.
+			writeError(w, logger, http.StatusNotFound, "you have no such booking")
+		default:
+			internalError(w, logger, "cancel booking", err)
+		}
 	}
 }

@@ -565,3 +565,20 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 ## 2026-12-25 — Task 2-6b: Codex review of PR #50
 
 - [agent] Codex review, 1 finding, real, fixed: `GET /bookings` has one URL for all users and nothing told caches not to keep the answer, so a proxy or a browser could give one user's bookings to another. → `Cache-Control: no-store` on every answer, errors included; checked by a test, a mutation and `curl`.
+
+## 2026-12-25 — Task 2-7 brief: cancel a booking (issue #51)
+
+- [agent] Brief: read, check, then update is a race; all conditions go inside one `UPDATE … WHERE`, and the number of changed rows says whether it worked. Options for the deadline: A until the start, B some hours before, C until the end. Options for the request: `POST /bookings/{id}/cancel` or `DELETE`. Recommended A and `POST`.
+- [owner] Chose B, not the agent's A: up to 1 hour before the start, later not. Why: it is logical, though it depends on whether there is a prepayment.
+- [owner] `POST …/cancel`. Why: looks more logical.
+- [agent → owner] No objection: a repeat gets 200 and the same booking; somebody else's booking is 404, like a missing one; too late is 409; `status` in the answer to `POST` of a booking.
+
+## 2026-12-25 — Task 2-7: `POST /bookings/{id}/cancel` (issue #51)
+
+- [agent] `store.CancelBooking`: one `UPDATE` with the owner, the status and the deadline in `WHERE`; then the booking is read for the answer, and if nothing was changed, for the reason. Two queries without a transaction are enough because cancelling is final (owner, 2-1). The court gets the status from the foreign key.
+- [agent] Exactly 1 hour before the start is still allowed. The hour is a constant, `availability.CancelBefore`, the same for all clubs.
+- [agent] **Consequence for the owner to decide:** a booking made less than an hour before its start cannot be cancelled at all, not even a minute after a wrong click.
+- [agent] A late repeat of the original `POST` for a cancelled booking still gets 201, but with `"status": "cancelled"`.
+- [agent] The query and the reading of a row are shared with `GET /bookings` now (`selectUserBooking`, `scanUserBooking`).
+- [agent] Tests: refusals leave the booking unchanged, the limit to the second, a repeat does not touch `updated_at`, the time can be booked again; 10 parallel cancels with 10 bookings of the same time, 10 rounds: all cancels succeed, at most one booking, no deadlocks (repeated 8 times with `-race`). Mutation check, 15 mutations: one survived at first (a repeat in time rewrote `updated_at`), the test was extended; now each fails a test.
+- [agent] Real scenario with `curl`: Boris cannot cancel Anna's booking (404), Anna can, twice; the court is back in `GET /slots` and Boris books it; at 12:02 a booking for 13:00 cannot be cancelled (409), one for 14:00 can. Test bookings deleted. `make vet test lint` green.

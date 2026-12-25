@@ -107,6 +107,7 @@ Decided at briefs; record each decision here with a link to its journal entry.
   (journal 2026-12-24, 2-1); `CreateBooking` locks the court row first, only against deadlocks (2-3)
 - Who books: `bookings.user_id` → `users`; for now the `X-User-ID` header taken on trust (read in 2-5b), Bearer token
   later, before stage 8 (issue #42; journal 2026-12-25, 2-5 brief)
+- Cancelling: `POST /bookings/{id}/cancel`, up to 1 hour before the start (`availability.CancelBefore`), final (journal 2026-12-25, 2-7)
 - Repeated `POST`: required `Idempotency-Key` header (UUID), stored in `bookings`, unique per user (journal 2026-12-25, 2-6)
 - Queries: plain SQL through pgx, `Scan` by hand, package `internal/store` (journal 2026-12-17, 1-4)
 - DB tests: testcontainers-go, one PostgreSQL container per test package (`TestMain`) (journal 2026-12-17, 1-4)

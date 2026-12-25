@@ -43,6 +43,7 @@ type bookingRequest struct {
 
 type bookingResponse struct {
 	ID      int64     `json:"id"`
+	Status  string    `json:"status"` // a late repeat may get a booking cancelled since
 	ClubID  int64     `json:"club_id"`
 	CourtID int64     `json:"court_id"`
 	Start   time.Time `json:"start"` // in the club's zone, as in GET /slots
@@ -103,7 +104,7 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 			}
 			zone := club.Schedule.Location
 			writeJSON(w, logger, http.StatusCreated, bookingResponse{
-				ID: b.ID, ClubID: b.ClubID, CourtID: b.CourtID, Start: b.Start.In(zone), End: b.End.In(zone),
+				ID: b.ID, Status: b.Status, ClubID: b.ClubID, CourtID: b.CourtID, Start: b.Start.In(zone), End: b.End.In(zone),
 			})
 		}
 		// Before the rules below: a repeat sent a minute after the start of the
@@ -136,7 +137,7 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 		switch {
 		case err == nil:
 			writeJSON(w, logger, http.StatusCreated, bookingResponse{
-				ID: id, ClubID: clubID, CourtID: courtID, Start: slot.Start, End: slot.End,
+				ID: id, Status: store.StatusConfirmed, ClubID: clubID, CourtID: courtID, Start: slot.Start, End: slot.End,
 			})
 		case errors.Is(err, store.ErrKeyUsed):
 			// The same request came in parallel and was stored after our look-up.

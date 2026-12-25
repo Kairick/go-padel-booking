@@ -1,0 +1,129 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+	"uuid"
+)
+
+// updatedAt also checks that the court has the same status as the booking.
+func updatedAt(t *testing.T, id int64, status string) time.Time {
+	t.Helper()
+	var got, court string
+	var at time.Time
+	err := testStore.pool.QueryRow(context.Background(),
+		`SELECT b.status, bc.status, b.updated_at FROM bookings b JOIN booking_courts bc ON bc.booking_id = b.id WHERE b.id = $1`, id,
+	).Scan(&got, &court, &at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != status || court != status {
+		t.Errorf("booking %d is %s, its court %s, want %s", id, got, court, status)
+	}
+	return at
+}
+
+func TestCancelBooking(t *testing.T) {
+	ctx := context.Background()
+	club := insertClub(t, "Cancel", "Asia/Tbilisi", "08:00", "22:00")
+	court := insertCourt(t, club, "Court 1")
+	anna, boris := insertUser(t, "Anna"), insertUser(t, "Boris")
+	key := uuid.New()
+	id, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, court, at(12, 0), at(14, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := updatedAt(t, id, StatusConfirmed)
+
+	for _, tt := range []struct {
+		name       string
+		user, id   int64
+		startsFrom time.Time
+		want       error
+	}{
+		{"somebody else's", boris, id, at(10, 0), ErrNotFound},
+		{"no such booking", anna, -1, at(10, 0), ErrNotFound},
+		{"no such user", -1, id, at(10, 0), ErrUnknownUser},
+		{"a second too late", anna, id, at(12, 0).Add(time.Second), ErrTooLate},
+	} {
+		if _, err := testStore.CancelBooking(ctx, tt.user, tt.id, tt.startsFrom); !errors.Is(err, tt.want) {
+			t.Errorf("%s: got %v, want %v", tt.name, err, tt.want)
+		}
+		if !updatedAt(t, id, StatusConfirmed).Equal(created) {
+			t.Errorf("%s: the booking was changed", tt.name)
+		}
+	}
+
+	// Exactly on the limit it is still allowed.
+	b, err := testStore.CancelBooking(ctx, anna, id, at(12, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.ID != id || b.Status != StatusCancelled || b.ClubName != "Cancel" || b.CourtName != "Court 1" ||
+		b.Location.String() != "Asia/Tbilisi" || !b.Start.Equal(at(12, 0)) || !b.End.Equal(at(14, 0)) {
+		t.Errorf("got %+v", b)
+	}
+	cancelled := updatedAt(t, id, StatusCancelled)
+	if !cancelled.After(created) {
+		t.Errorf("updated_at %v is not after %v", cancelled, created)
+	}
+
+	// A repeat, also a late one, changes nothing.
+	for _, startsFrom := range []time.Time{at(11, 0), at(20, 0)} {
+		b, err := testStore.CancelBooking(ctx, anna, id, startsFrom)
+		if err != nil || b.Status != StatusCancelled || !updatedAt(t, id, StatusCancelled).Equal(cancelled) {
+			t.Errorf("repeat: got %+v, %v, want it unchanged", b, err)
+		}
+	}
+	// The key of the cancelled booking still finds it, with its status.
+	if made, err := testStore.BookingByKey(ctx, anna, key); err != nil || made.ID != id || made.Status != StatusCancelled {
+		t.Errorf("by key: got %+v, %v", made, err)
+	}
+	// The time is free for others.
+	if _, err := testStore.CreateBooking(ctx, NewBooking{boris, uuid.New(), club, court, at(13, 0), at(15, 0)}); err != nil {
+		t.Errorf("book the freed time: %v", err)
+	}
+}
+
+// Anna cancels many times at once while others want her time: every cancel
+// succeeds, at most one of the others gets the court, nobody sees a deadlock.
+func TestParallelCancelAndBook(t *testing.T) {
+	ctx := context.Background()
+	club := insertClub(t, "Swap", "Asia/Tbilisi", "08:00", "22:00")
+	court := insertCourt(t, club, "Court 1")
+	anna, boris := insertUser(t, "Anna"), insertUser(t, "Boris")
+	for round := range 10 {
+		start, end := at(10+round, 0), at(11+round, 0)
+		id, err := testStore.CreateBooking(ctx, NewBooking{anna, uuid.New(), club, court, start, end})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cancels, books [10]error
+		var wg sync.WaitGroup
+		for i := range 10 {
+			wg.Go(func() { _, cancels[i] = testStore.CancelBooking(ctx, anna, id, start) })
+			wg.Go(func() {
+				_, books[i] = testStore.CreateBooking(ctx, NewBooking{boris, uuid.New(), club, court, start, end})
+			})
+		}
+		wg.Wait()
+		booked := 0
+		for i := range 10 {
+			if cancels[i] != nil {
+				t.Errorf("round %d: cancel: %v", round, cancels[i])
+			}
+			if books[i] == nil {
+				booked++
+			} else if !errors.Is(books[i], ErrTimeTaken) {
+				t.Errorf("round %d: book: %v", round, books[i])
+			}
+		}
+		if booked > 1 {
+			t.Errorf("round %d: %d bookings of one time", round, booked)
+		}
+		updatedAt(t, id, StatusCancelled)
+	}
+}

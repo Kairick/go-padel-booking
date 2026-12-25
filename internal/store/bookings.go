@@ -26,6 +26,15 @@ var ErrUnknownUser = errors.New("unknown user")
 // the request is a repeat. BookingByKey returns that booking.
 var ErrKeyUsed = errors.New("idempotency key is already used")
 
+// ErrTooLate means the booking starts too soon to be cancelled, or has started.
+var ErrTooLate = errors.New("too late to cancel")
+
+// Values of bookings.status.
+const (
+	StatusConfirmed = "confirmed"
+	StatusCancelled = "cancelled"
+)
+
 // NewBooking is what CreateBooking needs: user UserID books one court of a club
 // for [Start, End). A struct, not six parameters: three ids in a row are easy to
 // swap, and the compiler would not notice (↔ keyword arguments).
@@ -117,6 +126,7 @@ func bookingError(err error) error {
 // Booking is a stored booking of one court.
 type Booking struct {
 	ID         int64
+	Status     string
 	ClubID     int64
 	CourtID    int64
 	Start, End time.Time
@@ -126,10 +136,10 @@ type Booking struct {
 func (s *Store) BookingByKey(ctx context.Context, userID int64, key uuid.UUID) (Booking, error) {
 	var b Booking
 	err := s.pool.QueryRow(ctx,
-		`SELECT b.id, b.club_id, bc.court_id, bc.starts_at, bc.ends_at
+		`SELECT b.id, b.status, b.club_id, bc.court_id, bc.starts_at, bc.ends_at
 		 FROM bookings b JOIN booking_courts bc ON bc.booking_id = b.id
 		 WHERE b.user_id = $1 AND b.idempotency_key = $2`, userID, key,
-	).Scan(&b.ID, &b.ClubID, &b.CourtID, &b.Start, &b.End)
+	).Scan(&b.ID, &b.Status, &b.ClubID, &b.CourtID, &b.Start, &b.End)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Booking{}, fmt.Errorf("booking of user %d by key: %w", userID, ErrNotFound)
 	}
@@ -151,19 +161,35 @@ type UserBooking struct {
 	Start, End time.Time // any zone; Location is for showing them
 }
 
+// selectUserBooking reads the columns in the order of scanUserBooking. JOINs, not
+// one more query per booking for the names (N+1).
+const selectUserBooking = `SELECT b.id, b.status, cl.id, cl.name, cl.timezone, c.id, c.name, bc.starts_at, bc.ends_at
+	FROM bookings b
+	JOIN booking_courts bc ON bc.booking_id = b.id
+	JOIN courts c ON c.id = bc.court_id
+	JOIN clubs cl ON cl.id = b.club_id `
+
+// scanUserBooking reads one row of selectUserBooking.
+func scanUserBooking(row pgx.Row) (UserBooking, error) {
+	var b UserBooking
+	var tz string
+	err := row.Scan(&b.ID, &b.Status, &b.ClubID, &b.ClubName, &tz, &b.CourtID, &b.CourtName, &b.Start, &b.End)
+	if err != nil {
+		return UserBooking{}, err
+	}
+	if b.Location, err = loadLocation(tz); err != nil {
+		return UserBooking{}, fmt.Errorf("club %d: %w", b.ClubID, err)
+	}
+	return b, nil
+}
+
 // ListUserBookings returns the user's confirmed bookings that end after now,
 // the nearest first, or ErrUnknownUser. No bookings: an empty non-nil list.
 func (s *Store) ListUserBookings(ctx context.Context, userID int64, now time.Time) ([]UserBooking, error) {
-	// One query with JOINs, not one more per booking for the names (N+1).
 	// Bookings of a user are found by the index of bookings_user_key_unique:
 	// user_id is its first column.
-	rows, err := s.pool.Query(ctx,
-		`SELECT b.id, b.status, cl.id, cl.name, cl.timezone, c.id, c.name, bc.starts_at, bc.ends_at
-		 FROM bookings b
-		 JOIN booking_courts bc ON bc.booking_id = b.id
-		 JOIN courts c ON c.id = bc.court_id
-		 JOIN clubs cl ON cl.id = b.club_id
-		 WHERE b.user_id = $1 AND b.status = 'confirmed' AND bc.ends_at > $2
+	rows, err := s.pool.Query(ctx, selectUserBooking+
+		`WHERE b.user_id = $1 AND b.status = 'confirmed' AND bc.ends_at > $2
 		 ORDER BY bc.starts_at, b.id`, userID, now)
 	if err != nil {
 		return nil, fmt.Errorf("list bookings of user %d: %w", userID, err)
@@ -172,33 +198,69 @@ func (s *Store) ListUserBookings(ctx context.Context, userID int64, now time.Tim
 
 	list := []UserBooking{}
 	for rows.Next() {
-		var b UserBooking
-		var tz string
-		if err := rows.Scan(&b.ID, &b.Status, &b.ClubID, &b.ClubName, &tz, &b.CourtID, &b.CourtName, &b.Start, &b.End); err != nil {
+		b, err := scanUserBooking(rows)
+		if err != nil {
 			return nil, fmt.Errorf("list bookings of user %d: %w", userID, err)
-		}
-		if b.Location, err = loadLocation(tz); err != nil {
-			return nil, fmt.Errorf("list bookings of user %d: club %d: %w", userID, b.ClubID, err)
 		}
 		list = append(list, b)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list bookings of user %d: %w", userID, err)
 	}
-	if len(list) > 0 {
-		return list, nil
-	}
-
-	// Nothing found: no bookings, or no such user?
-	var exists bool
-	err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, userID).Scan(&exists)
-	if err != nil {
-		return nil, fmt.Errorf("list bookings of user %d: %w", userID, err)
-	}
-	if !exists {
-		return nil, fmt.Errorf("list bookings of user %d: %w", userID, ErrUnknownUser)
+	if len(list) == 0 {
+		// No bookings, or no such user?
+		if err := s.checkUser(ctx, userID); err != nil {
+			return nil, fmt.Errorf("list bookings: %w", err)
+		}
 	}
 	return list, nil
+}
+
+// checkUser returns ErrUnknownUser if there is no such user.
+func (s *Store) checkUser(ctx context.Context, userID int64) error {
+	var exists bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, userID).Scan(&exists)
+	if err != nil {
+		return fmt.Errorf("check user %d: %w", userID, err)
+	}
+	if !exists {
+		return fmt.Errorf("user %d: %w", userID, ErrUnknownUser)
+	}
+	return nil
+}
+
+// CancelBooking cancels the user's booking if it starts at startsFrom or later,
+// and returns it. Already cancelled: returned as it is, nothing changes. Errors:
+// ErrTooLate; ErrUnknownUser; ErrNotFound if the user has no such booking
+// (somebody else's is not told apart from a missing one).
+func (s *Store) CancelBooking(ctx context.Context, userID, id int64, startsFrom time.Time) (UserBooking, error) {
+	// All conditions are inside the UPDATE. Reading first and updating after would
+	// be a race: the booking could change in between. The courts get the new status
+	// from the foreign key (ON UPDATE CASCADE) and are free at once.
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE bookings b SET status = 'cancelled', updated_at = now()
+		 WHERE b.id = $1 AND b.user_id = $2 AND b.status = 'confirmed'
+		   AND NOT EXISTS (SELECT 1 FROM booking_courts bc WHERE bc.booking_id = b.id AND bc.starts_at < $3)`,
+		id, userID, startsFrom)
+	if err != nil {
+		return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, err)
+	}
+
+	b, err := scanUserBooking(s.pool.QueryRow(ctx, selectUserBooking+`WHERE b.id = $1 AND b.user_id = $2`, id, userID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := s.checkUser(ctx, userID); err != nil {
+			return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, err)
+		}
+		return UserBooking{}, fmt.Errorf("cancel booking %d of user %d: %w", id, userID, ErrNotFound)
+	}
+	if err != nil {
+		return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, err)
+	}
+	// Nothing changed: cancelled before (fine) or too late.
+	if tag.RowsAffected() == 0 && b.Status != StatusCancelled {
+		return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, ErrTooLate)
+	}
+	return b, nil
 }
 
 // ListBusy returns the booked time of the club's courts that overlaps during,

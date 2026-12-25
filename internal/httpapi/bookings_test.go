@@ -84,7 +84,7 @@ func TestCreateBooking(t *testing.T) {
 		before := time.Now()
 		rec, _ := postBooking(t, cat, "/clubs/1/bookings", body, "42")
 		after := time.Now()
-		want := `{"id":15,"club_id":1,"court_id":7,"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
+		want := `{"id":15,"status":"confirmed","club_id":1,"court_id":7,"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
 		if rec.Code != http.StatusCreated || rec.Body.String() != want {
 			t.Fatalf("got %d %s, want 201 %s", rec.Code, rec.Body, want)
 		}
@@ -175,9 +175,9 @@ func TestCreateBookingKeyRequired(t *testing.T) {
 // started since, or when both requests came in parallel.
 func TestCreateBookingRepeat(t *testing.T) {
 	start := time.Date(2026, 12, 18, 5, 0, 0, 0, time.UTC) // 09:00 in Batumi; the database may give any zone
-	made := store.Booking{ID: 3, ClubID: 1, CourtID: 7, Start: start, End: start.Add(2 * time.Hour)}
+	made := store.Booking{ID: 3, Status: store.StatusConfirmed, ClubID: 1, CourtID: 7, Start: start, End: start.Add(2 * time.Hour)}
 	change := func(f func(b *store.Booking)) *store.Booking { b := made; f(&b); return &b }
-	const same = `{"id":3,"club_id":1,"court_id":7,"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
+	const same = `{"id":3,"status":"confirmed","club_id":1,"court_id":7,"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
 	tests := []struct {
 		name   string
 		cat    *fakeCatalog
@@ -257,5 +257,17 @@ func checkError(t *testing.T, rec *httptest.ResponseRecorder, status int, msg st
 	}
 	if rec.Code != status || !strings.Contains(body.Error, msg) || strings.Contains(body.Error, "secret") {
 		t.Errorf("got %d %q, want %d with %q", rec.Code, body.Error, status, msg)
+	}
+}
+
+// A late repeat of the request for a booking cancelled since says so.
+func TestCreateBookingRepeatOfCancelled(t *testing.T) {
+	start := time.Date(2026, 12, 18, 5, 0, 0, 0, time.UTC)
+	cat := &fakeCatalog{made: &store.Booking{
+		ID: 3, Status: store.StatusCancelled, ClubID: 1, CourtID: 7, Start: start, End: start.Add(2 * time.Hour),
+	}}
+	rec, _ := postBooking(t, cat, "/clubs/1/bookings", goodBooking, "42")
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"status":"cancelled"`) || len(cat.booked) != 0 {
+		t.Errorf("got %d %s, %d bookings", rec.Code, rec.Body, len(cat.booked))
 	}
 }
