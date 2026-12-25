@@ -681,6 +681,9 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 
 ## 2026-12-25 — Task 4-1b: `held_until` in the answers (issue #63)
 
+- [owner] Noticed that the brief was skipped: the agent went straight to the code, taking the brief of 4-1 for enough. [agent] Gave it after the code. Options for a booking that is not held: A no field; B the field is `null`; C seconds left instead of a time. Recommended A.
+- [owner] Chose A. Why: the answer is shorter and clearer.
 - [agent] `POST`, its repeat and `GET /bookings` give `held_until` for a held booking, in the club's zone. Other statuses have no such field, though the database keeps the old value.
 - [agent] Whole seconds: the clock of the service has nanoseconds, the database microseconds, and a repeat must get the same answer. Rounded down, so the client's timer never promises more than there is.
 - [agent] Tests, mutation check: 8 mutations, each fails a test. Real scenario with `curl` on the compose service: `POST`, a repeat with the courts swapped and `GET /bookings` give the same `held_until`, 15 minutes after the request; a confirmed, a cancelled and an expired booking have none. Test bookings deleted. `make vet test lint` green.
+- [agent] Codex review of PR #64: no findings.
