@@ -453,3 +453,16 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
    - [owner] It does not help, 409, the slot is taken.
    - [agent] Right: for the server a new key is a new intention. The key works only if the client keeps it for the repeat.
 - [owner] Asked whether `NewBooking` can be built in the handler and passed to `CreateBooking`, and whether the structure is called `id`. [agent] It is built right in the argument of the call, without a name; `id` is the result, the number of the booking; inside the function the structure is `req`.
+
+## 2026-12-25 — Task 2-6b: `GET /bookings`
+
+1. It is 12:00. Anna has bookings 10–12, 11–13 and 13–14. Which does she see? (where to look: the `WHERE` of `ListUserBookings`)
+   - [owner] The second and the third, not 10–12.
+   - [agent] Right: `ends_at > now`. 10–12 ends exactly now, so it is over; 11–13 is still running.
+2. The index columns are swapped: `(idempotency_key, user_id)`. Is the protection from repeats still there? Is `GET /bookings` still fast? (where to look: the brief, the phone book)
+   - [owner] No. Does not see how an index on two columns is better than one on `user_id`: the key is not even in the query.
+   - [agent] The protection stays: a pair is unique in any order. `GET /bookings` gets slow, there "no" is right. And the doubt is right too: for this query the index is not better than a plain one on `user_id`, the key gives nothing here. It is just already there for the protection from repeats, so a second index would only cost space and time on every insert. Both columns are used by `BookingByKey`.
+3. Why the second query, `SELECT EXISTS`, and why not always? (where to look: the end of `ListUserBookings`)
+   - [owner] If nothing was found, we check whether there is such a user at all.
+   - [agent] Right. If something was found, the user exists for sure: the foreign key does not allow a booking without one.
+- [owner] Asked whether `rows.Scan` writes the data into `err`. [agent] No, into the variables whose addresses it gets (`&b.ID`), by the order of columns; it returns only the error. [owner] Confusing that the result is written implicitly, inside the arguments. [agent] A hint for reading: `&` in arguments usually means "the result goes here", also in `json.UnmarshalRead` and `errors.As`.
