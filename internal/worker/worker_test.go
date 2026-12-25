@@ -19,6 +19,9 @@ type fakeHolds struct {
 var clock = time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 
 func (f *fakeHolds) ExpireOverdueHolds(ctx context.Context, now time.Time) (int64, error) {
+	if f.calls == len(f.passes) {
+		f.t.Fatal("a pass after the stop")
+	}
 	if dl, ok := ctx.Deadline(); !ok || time.Until(dl) > passTimeout {
 		f.t.Errorf("call %d: deadline %v, want at most %v from now", f.calls, dl, passTimeout)
 	}
@@ -26,25 +29,31 @@ func (f *fakeHolds) ExpireOverdueHolds(ctx context.Context, now time.Time) (int6
 		f.t.Errorf("call %d: now is %v, want %v", f.calls, now, clock)
 	}
 	f.calls++
-	return f.passes[f.calls-1]()
+	n, err := f.passes[f.calls-1]()
+	if ctx.Err() != nil {
+		f.t.Errorf("call %d: the stop has cut the pass", f.calls)
+	}
+	return n, err
 }
 
 // One pass per tick; an error or a panic does not stop the next pass; an empty pass
-// leaves nothing in the log.
+// leaves nothing in the log. A stop in the middle of a pass lets it finish and starts
+// no other, though the next tick is already there.
 func TestRun(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
 	db := &fakeHolds{t: t, passes: []func() (int64, error){
 		func() (int64, error) { return 0, errors.New("database is down") },
 		func() (int64, error) { panic("a bug") },
 		func() (int64, error) { return 0, nil },
-		func() (int64, error) { return 3, nil },
+		func() (int64, error) { stop(); return 3, nil },
 	}}
 	var logs bytes.Buffer
-	ticks := make(chan time.Time, len(db.passes))
-	for range db.passes {
+	ticks := make(chan time.Time, 100)
+	for range cap(ticks) { // many: with one left over, a wrong choice of select may not show
 		ticks <- time.Time{}
 	}
-	close(ticks) // Run takes what is in the channel, then returns
-	Run(ticks, slog.New(slog.NewTextHandler(&logs, nil)), db, func() time.Time { return clock })
+	Run(ctx, ticks, slog.New(slog.NewTextHandler(&logs, nil)), db, func() time.Time { return clock })
 
 	if db.calls != len(db.passes) {
 		t.Errorf("%d passes, want %d", db.calls, len(db.passes))

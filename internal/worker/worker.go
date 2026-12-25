@@ -20,12 +20,18 @@ type Holds interface {
 	ExpireOverdueHolds(ctx context.Context, now time.Time) (int64, error)
 }
 
-// Run expires overdue holds once per tick and returns when ticks is closed. A ticker
-// never closes its channel, so in the service it runs until the process ends: start
-// it in its own goroutine. ticks is a parameter so that tests need no waiting.
-func Run(ticks <-chan time.Time, logger *slog.Logger, db Holds, now func() time.Time) {
-	for range ticks { // waits for the next value in the channel
-		expireHolds(logger, db, now)
+// Run expires overdue holds once per tick and returns when ctx is cancelled: start it
+// in its own goroutine. A pass that has begun is finished, a new one does not begin.
+// ticks is a parameter so that tests need no waiting.
+func Run(ctx context.Context, ticks <-chan time.Time, logger *slog.Logger, db Holds, now func() time.Time) {
+	// The condition is for the moment when both channels have a value: select takes
+	// one of them at random, and it could be the tick.
+	for ctx.Err() == nil {
+		select { // waits for whichever comes first
+		case <-ticks:
+			expireHolds(logger, db, now)
+		case <-ctx.Done():
+		}
 	}
 }
 
@@ -38,6 +44,7 @@ func expireHolds(logger *slog.Logger, db Holds, now func() time.Time) {
 			logger.Error("worker: panic", "panic", p, "stack", string(debug.Stack()))
 		}
 	}()
+	// Not made from the ctx of Run: stopping the service must not cut the query.
 	ctx, cancel := context.WithTimeout(context.Background(), passTimeout)
 	defer cancel()
 	n, err := db.ExpireOverdueHolds(ctx, now())

@@ -704,3 +704,16 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Tests: ticks through a channel, no waiting; the worker added to the model test and to the parallel test. Mutation check, 11 mutations, each fails a test.
 - [agent] Real scenario on the compose service: an overdue hold became `expired` by itself after 6 seconds, a live hold and a paid booking stayed; the database stopped → an error in the log, `/health` 200, `/ready` 503; started again → the worker went on. Test bookings deleted. `make vet test lint` green.
 - [agent] Codex review of PR #66, 1 finding, real, not fixed: if so many overdue holds pile up that one pass needs more than 5 seconds, every pass is rolled back and nothing moves; Codex proposes batches. Measured on the local DB, one run each: 10,000 holds 0.34 s, 100,000 holds 3.1 s. It would take about 150,000 unpaid bookings at once. To be looked at again when a pass also calls Stripe (4-4, 4-6).
+
+## 2026-12-25 — Task 4-2b brief: graceful shutdown (issue #18)
+
+- [agent] Brief: `docker stop` and Kubernetes send SIGTERM, and the service died at once: a booking in flight got "Empty reply from server" (measured; nothing was stored). Go turns the signal into a `context`, one "stop" for the server and the worker; `select` waits for whichever comes first (↔ `asyncio.wait` with `FIRST_COMPLETED`). Options: A wait for the requests in flight at most 8 seconds; B without a limit; C leave as is. Docker kills the process after 10 seconds. Recommended A.
+- [owner] Chose A. Why: 8 seconds are enough, slow clients are not taken into account.
+
+## 2026-12-25 — Task 4-2b: graceful shutdown (issue #18)
+
+- [agent] Order of the stop: no new connections, the requests in flight finish, the worker finishes its pass, the pool is closed. Exit code 0; 1 if somebody was cut off, with the reason in the log. A second Ctrl+C kills at once.
+- [agent] The worker checks `ctx.Err()` before each `select`: when both channels are ready, `select` takes one at random and could begin a pass after the stop.
+- [agent] For stage 7: Kubernetes may still send new requests for a moment after SIGTERM, and they are refused. To be solved there.
+- [agent] Tests with a real server on a free port: a request in flight gets its answer while new connections are refused; a slow one is cut off and its handler is told; a server that fails by itself. Mutation check, 8 mutations, each fails a test.
+- [agent] Real scenario on the compose service: `docker compose stop` in the middle of a booking → 201, the booking is stored, exit 0; a client that sends half of a body → cut off after 8 s, exit 1, before Docker's 10 s. Local binary: one SIGINT and SIGTERM → 0, two → at once, a busy port → 1. Test bookings deleted. `make vet test lint` green.
