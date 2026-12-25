@@ -645,3 +645,9 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Found on the way: for a wrong element of the list the error named the field "0" (the last part of the path `/court_ids/0`). Now it names `court_ids`.
 - [agent] Tests: courts out of order, a repeat, another court and fewer courts with the same key, null, an empty list, a court twice, not a list, a text in the list. Mutation check, 10 mutations, each fails a test.
 - [agent] Real scenario with `curl` on the compose service: Anna books `[2, 1]`, a repeat with `[1, 2]` gets the same booking, the same key with other courts or another time 400; Boris `[3, 2]` 409 and court 3 stays free; 20 parallel requests for all three courts in both orders: one 201, 19 × 409. Test bookings deleted. `make vet test lint` green.
+
+## 2026-12-25 — Task 3-2b: Codex review of PR #59
+
+- [agent] Codex review, 2 findings:
+  1. Real, fixed: `[7, null]` was read as `[7, 0]` and got 404 instead of 400. → ids must be positive, as the club id already must. A test, 2 mutations and `curl`.
+  2. Real, not fixed: the body limit of 4 KiB is also a limit on the number of courts, against "no limit" in the brief. It still leaves room for hundreds of courts, and no club has that many.

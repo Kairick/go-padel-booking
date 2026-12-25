@@ -210,6 +210,10 @@ func readBooking(w http.ResponseWriter, r *http.Request) (courtIDs []int64, star
 	if n := len(body.CourtIDs); n == 0 || len(slices.Compact(slices.Clone(body.CourtIDs))) != n {
 		return nil, time.Time{}, 0, errors.New("court_ids must have at least one court, each of them once")
 	}
+	// The smallest one is first. Also catches [7, null]: a null in the list is read as 0.
+	if body.CourtIDs[0] <= 0 {
+		return nil, time.Time{}, 0, errors.New("court_ids must be positive integers")
+	}
 	start, err = time.Parse(time.RFC3339, *body.Start)
 	if err != nil {
 		return nil, time.Time{}, 0, errors.New("start must be a time with a zone, like 2026-12-27T10:00:00+04:00")

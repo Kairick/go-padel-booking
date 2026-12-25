@@ -131,6 +131,8 @@ func TestCreateBookingRefused(t *testing.T) {
 		{"courts are null", path, with("[9,7]", "null"), []string{"1"}, 400, "court_ids is required", 0},
 		{"empty list of courts", path, with("[9,7]", "[]"), []string{"1"}, 400, "at least one court", 0},
 		{"a court twice", path, with("[9,7]", "[7,9,7]"), []string{"1"}, 400, "each of them once", 0},
+		{"null in the list", path, with("[9,7]", "[7,null]"), []string{"1"}, 400, "positive integers", 0},
+		{"negative court", path, with("[9,7]", "[7,-1]"), []string{"1"}, 400, "positive integers", 0},
 		{"courts are not a list", path, with("[9,7]", "7"), []string{"1"}, 400, `field "court_ids" has a wrong type`, 0},
 		{"a court as text", path, with("[9,7]", `[7,"9"]`), []string{"1"}, 400, `field "court_ids" has a wrong type`, 0},
 		{"no start", path, `{"court_ids":[7],"hours":2}`, []string{"1"}, 400, "start is required", 0},
