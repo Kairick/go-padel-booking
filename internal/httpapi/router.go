@@ -10,6 +10,7 @@ import (
 // Storage is everything the handlers need from the database: their interfaces
 // joined (*store.Store has all their methods). Each handler still gets only its own part.
 type Storage interface {
+	Clubs
 	Catalog
 	Bookings
 	UserBookings
@@ -24,6 +25,7 @@ func NewRouter(logger *slog.Logger, db Pinger, data Storage, now func() time.Tim
 	// "GET /health": method in the pattern (Go 1.22+). It also serves HEAD; other methods get 405 automatically.
 	mux.HandleFunc("GET /health", health(logger))
 	mux.HandleFunc("GET /ready", ready(logger, db))
+	mux.HandleFunc("GET /clubs", listClubs(logger, data))
 	// {id} is a path wildcard (Go 1.22+), read in the handler with r.PathValue("id").
 	mux.HandleFunc("GET /clubs/{id}/slots", slots(logger, data, now))
 	mux.HandleFunc("POST /clubs/{id}/bookings", createBooking(logger, data, now))

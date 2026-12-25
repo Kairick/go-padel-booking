@@ -584,3 +584,16 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Real scenario with `curl`: Boris cannot cancel Anna's booking (404), Anna can, twice; the court is back in `GET /slots` and Boris books it; at 12:02 a booking for 13:00 cannot be cancelled (409), one for 14:00 can. Test bookings deleted. `make vet test lint` green.
 - [agent] Codex review of PR #52: no findings.
 - [owner] A booking made less than an hour before its start stays impossible to cancel, no exception for a wrong click. [agent] To be looked at again in stage 4, together with payment and refunds.
+
+## 2026-12-25 — Task 2-8 brief: list of clubs (issue #46)
+
+- [agent] Brief: `NULL` in the database ↔ `nil` in a Go pointer ↔ `null` in JSON. Storing the point: A two number columns; B PostGIS; C the built-in `point` type.
+- [agent → owner] A. [owner] Why: a "nearest clubs" option is not planned for now, the client only makes a Google Maps link from the coordinates.
+- [agent → owner] Address and point are optional. [owner] Important information, but the service works without it. Latitude and longitude only together.
+- [owner] This is task 2-8, stage 2 is closed after it. [agent] Defaults, no objection: ordered by name, no pages, no `X-User-ID`.
+
+## 2026-12-25 — Task 2-8: `GET /clubs` (issue #46)
+
+- [agent] Migration `000005`: `address`, `latitude`, `longitude` with range checks; `clubs_point_both_or_none` refuses half a point. `GetClub` and the new `ListClubs` share one list of columns and one `scanClub`.
+- [agent] One club with a bad time zone fails the whole list with 500, like `GET /bookings`: a club that silently disappears would be harder to notice. The old test that makes such clubs now deletes them, because the test database is shared.
+- [agent] Checks: 16 mutations, each fails a test. A run with `-count=3` found a bug in my own test (it also counted its clubs from the previous run), fixed. Real scenario: migration up, down, up; `curl /clubs` without places and with a full one; half a point refused by the database; `POST /clubs` → 405; `GET /slots` still answers. The test club is deleted. `make vet test lint` green.
