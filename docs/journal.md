@@ -493,3 +493,18 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Tests: the stored user, an unknown user refused with no rows left, a booking without a user rejected by the DB. Mutation check, 5 mutations, each fails a test: wrong user stored, each of the two error mappings removed, no foreign key, optional `user_id`.
 - [agent] Real scenario on the compose DB: migration up, down, up; Anna books 2 hours, Boris the same time → time taken, user 999999 → unknown user; the booking row has Anna's id. Users Anna and Boris left in the local DB for 2-5b, the booking deleted. `make vet test lint` green.
 - [agent] Codex review of PR #43: no findings.
+
+## 2026-12-25 — Task 2-5b brief: `POST /clubs/{id}/bookings` (issue #44)
+
+- [agent] Brief: `encoding/json` only fills a struct (↔ pydantic, which also checks): a missing field is a zero value, an unknown one is dropped, the size is not limited. Options: A as it is plus a size limit, B strict by hand (unknown fields refused, required fields checked), C `go-playground/validator`. Recommended B.
+- [owner] Chose B. Why: to see how the fields are handled.
+- [owner] A booking against the club's rules is 400, not 422. Why: errors must be uniform (`GET /slots` already answers 400 for a past date).
+- [agent → owner] Other codes, no objection: 401 no or unknown user, 404 no such club or court, 409 time taken, 500 otherwise.
+
+## 2026-12-25 — Task 2-5b: `POST /clubs/{id}/bookings` (issue #44)
+
+- [agent] The body's fields are pointers: `nil` = not sent, so it differs from a sent 0. `start` is read as text and parsed by hand for a clear error; Go's own decoding errors name Go types and are replaced. A second JSON value after the first is refused, the limit is 4 KiB.
+- [agent] `requestUser` is the only place that reads `X-User-ID`; the Bearer token (issue #42) replaces it. The user is not looked up beforehand: an unknown one comes out of `CreateBooking`, after the checks of the body and the time.
+- [agent] `Storage` in the router joins the two interfaces `Catalog` and `Bookings`; each handler still sees only its own.
+- [agent] Tests through the real router: the answer and what was booked (also for a start given in UTC), 23 refusals with their text and number of queries, 6 database outcomes (the cause of a 500 only in the log). Own mistake caught before the commit: the check of the logged cause had a condition that was never true. Mutation check: 22 mutations, each fails a test.
+- [agent] Real scenario with `curl` on the compose service: Anna books court 1 for 10–12 → 201 and the court is gone from 10:00 and 11:00 in `GET /slots`; Boris 11–13 → 409; every refusal of the brief gives its code; 20 parallel requests for one time → one 201, 19 × 409; DB stopped → 500 `internal error`, the cause in the log. Test bookings deleted. `make vet test lint` green.

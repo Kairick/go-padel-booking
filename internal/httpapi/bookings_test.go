@@ -1,0 +1,170 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Kairick/go-padel-booking/internal/availability"
+	"github.com/Kairick/go-padel-booking/internal/store"
+)
+
+func (f *fakeCatalog) CreateBooking(ctx context.Context, req store.NewBooking) (int64, error) {
+	f.record(ctx, req.ClubID)
+	f.booked = append(f.booked, req)
+	if f.bookErr != nil {
+		return 0, fmt.Errorf("create booking: %w", f.bookErr) // wrapped, as the store does
+	}
+	return 15, nil
+}
+
+const goodBooking = `{"court_id":7,"start":"2026-12-18T09:00:00+04:00","hours":2}`
+
+// postBooking sends a booking to club 1, open 08:00–12:00 in Batumi, at 08:30 on 2026-12-18.
+func postBooking(t *testing.T, cat *fakeCatalog, path, body string, users ...string) (*httptest.ResponseRecorder, string) {
+	t.Helper()
+	tbilisi, err := time.LoadLocation("Asia/Tbilisi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cat.club.ID == 0 {
+		cat.club = store.Club{ID: 1, Schedule: availability.Schedule{Location: tbilisi, Open: 8 * time.Hour, Close: 12 * time.Hour}}
+	}
+	clock := func() time.Time { return time.Date(2026, 12, 18, 8, 30, 0, 0, tbilisi) }
+	var logs bytes.Buffer
+	router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, cat, clock)
+	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	for _, u := range users {
+		r.Header.Add("X-User-ID", u)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, r)
+	return rec, logs.String()
+}
+
+func TestCreateBooking(t *testing.T) {
+	// The same moment written in UTC: the answer is on the club's clock anyway.
+	for _, body := range []string{goodBooking, strings.Replace(goodBooking, "09:00:00+04:00", "05:00:00Z", 1)} {
+		cat := &fakeCatalog{}
+		before := time.Now()
+		rec, _ := postBooking(t, cat, "/clubs/1/bookings", body, "42")
+		after := time.Now()
+		want := `{"id":15,"club_id":1,"court_id":7,"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
+		if rec.Code != http.StatusCreated || rec.Body.String() != want {
+			t.Fatalf("got %d %s, want 201 %s", rec.Code, rec.Body, want)
+		}
+		if len(cat.booked) != 1 {
+			t.Fatalf("%d bookings, want 1", len(cat.booked))
+		}
+		b := cat.booked[0]
+		if b.UserID != 42 || b.ClubID != 1 || b.CourtID != 7 ||
+			b.Start.UTC().Hour() != 5 || b.End.Sub(b.Start) != 2*time.Hour {
+			t.Errorf("booked %+v", b)
+		}
+		for i, dl := range cat.deadlines {
+			if dl.Before(before.Add(bookingTimeout)) || dl.After(after.Add(bookingTimeout)) {
+				t.Errorf("query %d: deadline %v, want %v after the request", i, dl, bookingTimeout)
+			}
+		}
+	}
+}
+
+func TestCreateBookingRefused(t *testing.T) {
+	with := func(old, repl string) string { return strings.Replace(goodBooking, old, repl, 1) }
+	const path = "/clubs/1/bookings"
+	tests := []struct {
+		name, path, body string
+		users            []string
+		status           int
+		msg              string // part of the error
+		calls            int    // queries made before the refusal
+	}{
+		{"no user", path, goodBooking, nil, 401, "X-User-ID", 0},
+		{"user is not a number", path, goodBooking, []string{"anna"}, 401, "X-User-ID", 0},
+		{"user is zero", path, goodBooking, []string{"0"}, 401, "X-User-ID", 0},
+		{"two users", path, goodBooking, []string{"1", "2"}, 401, "X-User-ID", 0},
+		{"bad club id", "/clubs/abc/bookings", goodBooking, []string{"1"}, 400, "club id", 0},
+
+		{"empty body", path, "", []string{"1"}, 400, "one JSON object", 0},
+		{"not JSON", path, "court_id=7", []string{"1"}, 400, "one JSON object", 0},
+		{"a list", path, "[]", []string{"1"}, 400, "one JSON object", 0},
+		{"null", path, "null", []string{"1"}, 400, "court_id is required", 0},
+		{"two objects", path, goodBooking + goodBooking, []string{"1"}, 400, "one JSON object", 0},
+		{"no court", path, with(`"court_id":7,`, ""), []string{"1"}, 400, "court_id is required", 0},
+		{"no start", path, `{"court_id":7,"hours":2}`, []string{"1"}, 400, "start is required", 0},
+		{"no hours", path, with(`,"hours":2`, ""), []string{"1"}, 400, "hours is required", 0},
+		{"typo in a field", path, with("hours", "hour"), []string{"1"}, 400, `unknown field "hour"`, 0},
+		{"hours as text", path, with(`:2}`, `:"2"}`), []string{"1"}, 400, "hours has a wrong type", 0},
+		{"start without a zone", path, with("+04:00", ""), []string{"1"}, 400, "start must be a time with a zone", 0},
+		{"huge body", path, strings.Repeat(" ", maxBody) + goodBooking, []string{"1"}, 400, "too large", 0},
+
+		{"no such club", "/clubs/2/bookings", goodBooking, []string{"1"}, 404, "club not found", 1},
+		{"zero hours", path, with(":2}", ":0}"), []string{"1"}, 400, availability.ErrBadHours.Error(), 1},
+		{"yesterday", path, with("12-18", "12-17"), []string{"1"}, 400, availability.ErrDateInPast.Error(), 1},
+		{"a week ahead", path, with("12-18", "12-25"), []string{"1"}, 400, availability.ErrDateTooFarAway.Error(), 1},
+		{"already started", path, with("T09", "T08"), []string{"1"}, 400, availability.ErrAlreadyStarted.Error(), 1},
+		{"off the grid", path, with("09:00:00", "09:30:00"), []string{"1"}, 400, availability.ErrNotSlotStart.Error(), 1},
+		{"past closing", path, with("T09", "T11"), []string{"1"}, 400, availability.ErrPastClosing.Error(), 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cat := &fakeCatalog{}
+			rec, _ := postBooking(t, cat, tt.path, tt.body, tt.users...)
+			checkError(t, rec, tt.status, tt.msg)
+			if cat.calls != tt.calls || len(cat.booked) != 0 {
+				t.Errorf("%d queries, %d bookings; want %d and 0", cat.calls, len(cat.booked), tt.calls)
+			}
+		})
+	}
+}
+
+// What the database answers, and what the client sees.
+func TestCreateBookingDatabaseErrors(t *testing.T) {
+	secret := errors.New("secret detail")
+	badHours := store.Club{ID: 1, Schedule: availability.Schedule{Location: time.UTC, Open: 9 * time.Hour, Close: 8 * time.Hour}}
+	tests := []struct {
+		name   string
+		cat    *fakeCatalog
+		status int
+		msg    string
+		log    string // the cause of a 500, only in the log
+	}{
+		{"time taken", &fakeCatalog{bookErr: store.ErrTimeTaken}, 409, "already taken", ""},
+		{"unknown user", &fakeCatalog{bookErr: store.ErrUnknownUser}, 401, "unknown user", ""},
+		{"no such court", &fakeCatalog{bookErr: store.ErrNotFound}, 404, "no such court", ""},
+		{"booking fails", &fakeCatalog{bookErr: secret}, 500, "internal error", "secret detail"},
+		{"club fails", &fakeCatalog{clubErr: secret}, 500, "internal error", "secret detail"},
+		{"bad schedule", &fakeCatalog{club: badHours}, 500, "internal error", "check time"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec, logs := postBooking(t, tt.cat, "/clubs/1/bookings", goodBooking, "1")
+			checkError(t, rec, tt.status, tt.msg)
+			if logged := strings.Contains(logs, "level=ERROR"); logged != (tt.status == 500) {
+				t.Errorf("error logged: %v; logs: %s", logged, logs)
+			}
+			if !strings.Contains(logs, tt.log) {
+				t.Errorf("no %q in the log: %s", tt.log, logs)
+			}
+		})
+	}
+}
+
+func checkError(t *testing.T, rec *httptest.ResponseRecorder, status int, msg string) {
+	t.Helper()
+	var body struct{ Error string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body %s: %v", rec.Body, err)
+	}
+	if rec.Code != status || !strings.Contains(body.Error, msg) || strings.Contains(body.Error, "secret") {
+		t.Errorf("got %d %q, want %d with %q", rec.Code, body.Error, status, msg)
+	}
+}
