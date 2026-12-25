@@ -724,3 +724,16 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
   1. Real, fixed: a database that hangs held the stop, pgx waits for its connections up to 15 seconds. Reproduced with `docker compose pause db`: killed by Docker after 10 s, exit 137. → closing the pool has 1 second (`closePool`); now 2.5 s and exit 0, with a warning in the log.
   2. Real, fixed: `ctx.Err()` was checked before `select`, and a stop could come in between. → checked after the tick. The mutation check of this line showed that my test caught it only every second time; now a separate test with 50 rounds.
   3. Not fixed: a closed channel of ticks would make `worker.Run` spin. A ticker never closes its channel, and nobody else calls `Run`.
+
+## 2026-12-25 — Task 4-3 brief: price (issue #68)
+
+- [agent] Brief: money is not stored in `float` (0.1 three times is 0.30000000000000004), and the sum is stored in the booking, so that a new price does not change old bookings. Options: A one price per club; B a price per court; C a price that depends on the time of day. Recommended B, and to store money in tetri (4000 = 40 GEL), as Stripe takes it.
+- [owner] Chose A, not the agent's B: one price for all courts, for now.
+- [owner] Whole lari, not tetri. Why: prices are always round, there will be no fractions anywhere. [agent] Agreed: whole lari are integers too, so nothing is lost by rounding. The price of it: the conversion to Stripe's units, in one place (4-4), and a migration if a price like 37.50 ever appears or a sum is split between four players (a starred task).
+- [agent → owner] No objection: the currency belongs to the club; no price, no bookings; split into 4-3a database and calculation, 4-3b the answers of the API.
+
+## 2026-12-25 — Task 4-3a: the sum of a booking (issue #68)
+
+- [agent] Migration `000008`: `price_per_hour` and `currency` in `clubs`, `amount` and `currency` in `bookings`, in both tables only together. Existing clubs get no price: nobody but the club knows it.
+- [agent] `CreateBooking` reads the price in its own transaction and stores price × courts × hours. A club without a price answers 409.
+- [agent] Mutation check, 12 mutations, each fails a test. Real scenario on the compose service: no price → 409; 40 GEL set, 2 courts for 2 hours → 160 GEL; the price raised to 50 → a repeat gets the same booking with 160, a new one costs 50. Migration up, down, up. Test bookings deleted. `make vet test lint` green.

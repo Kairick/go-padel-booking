@@ -30,6 +30,9 @@ var ErrKeyUsed = errors.New("idempotency key is already used")
 // ErrBadCourts means the list of courts is empty or names a court twice.
 var ErrBadCourts = errors.New("courts must be given, each of them once")
 
+// ErrNoPrice means the club has not set its price, so it takes no bookings yet.
+var ErrNoPrice = errors.New("the club has no price")
+
 // ErrTooLate means the booking starts too soon to be cancelled, or has started.
 var ErrTooLate = errors.New("too late to cancel")
 
@@ -54,7 +57,7 @@ type NewBooking struct {
 
 // CreateBooking holds all the courts or none for availability.HoldFor from now, and
 // returns the booking's id. Holds of others that are overdue do not count. Errors:
-// ErrTimeTaken; ErrKeyUsed; ErrUnknownUser; ErrBadCourts; ErrNotFound if there is no
+// ErrTimeTaken; ErrKeyUsed; ErrUnknownUser; ErrBadCourts; ErrNoPrice; ErrNotFound if there is no
 // such club or the club does not have one of the courts. Opening hours are not checked here.
 func (s *Store) CreateBooking(ctx context.Context, req NewBooking, now time.Time) (int64, error) {
 	// Checked here because the database would accept a booking without courts.
@@ -95,6 +98,18 @@ func (s *Store) CreateBooking(ctx context.Context, req NewBooking, now time.Time
 		return 0, fmt.Errorf("create booking: club %d, courts %v: %w", req.ClubID, req.CourtIDs, ErrNotFound)
 	}
 
+	// The sum is stored in the booking: a later change of the price does not touch it.
+	var perHour *int64 // nil if the column is NULL
+	var currency *string
+	err = tx.QueryRow(ctx, `SELECT price_per_hour, currency FROM clubs WHERE id = $1`, req.ClubID).Scan(&perHour, &currency)
+	if err != nil {
+		return 0, fmt.Errorf("create booking: price of club %d: %w", req.ClubID, err)
+	}
+	if perHour == nil {
+		return 0, fmt.Errorf("create booking: club %d: %w", req.ClubID, ErrNoPrice)
+	}
+	amount := *perHour * int64(len(req.CourtIDs)) * int64(req.End.Sub(req.Start)/time.Hour)
+
 	if err := expireHolds(ctx, tx, req, now); err != nil {
 		return 0, fmt.Errorf("create booking: %w", err)
 	}
@@ -104,9 +119,9 @@ func (s *Store) CreateBooking(ctx context.Context, req NewBooking, now time.Time
 	// until this transaction ends, then gets ErrKeyUsed (or books, if we rolled back).
 	var id int64
 	err = tx.QueryRow(ctx,
-		`INSERT INTO bookings (club_id, user_id, idempotency_key, status, held_until)
-		 VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-		req.ClubID, req.UserID, req.Key, StatusHeld, now.Add(availability.HoldFor),
+		`INSERT INTO bookings (club_id, user_id, idempotency_key, status, held_until, amount, currency)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+		req.ClubID, req.UserID, req.Key, StatusHeld, now.Add(availability.HoldFor), amount, currency,
 	).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("create booking: club %d, user %d: %w", req.ClubID, req.UserID, bookingError(err))

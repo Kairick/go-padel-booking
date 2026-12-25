@@ -170,6 +170,8 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 			answerRepeat(made)
 		case errors.Is(err, store.ErrTimeTaken):
 			writeError(w, logger, http.StatusConflict, "this time is already taken on at least one of the courts")
+		case errors.Is(err, store.ErrNoPrice):
+			writeError(w, logger, http.StatusConflict, "the club does not take bookings yet: it has no price")
 		case errors.Is(err, store.ErrUnknownUser):
 			writeError(w, logger, http.StatusUnauthorized, "unknown user")
 		case errors.Is(err, store.ErrNotFound):

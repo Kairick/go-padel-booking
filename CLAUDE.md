@@ -114,6 +114,10 @@ Decided at briefs; record each decision here with a link to its journal entry.
   (`expireHolds`), readers must check `held_until` too, the status alone may be out of date (journal 2026-12-25, 4-1)
 - Background worker: `internal/worker`, a goroutine inside the service, every 10 seconds expires the other overdue holds
   (journal 2026-12-25, 4-2a); a separate program by stage 7
+- Money: whole units of the currency (40 = 40 GEL), integers, owner's decision; one price per club (`clubs.price_per_hour`,
+  `currency`), the sum is fixed in `bookings.amount`. Stripe takes minor units: convert only at its boundary (journal 2026-12-25, 4-3).
+  A club without a price takes no bookings; locally:
+  `docker compose exec db psql -U padel -d padel -c "UPDATE clubs SET price_per_hour = 40, currency = 'GEL'"`
 - Cancelling: `POST /bookings/{id}/cancel`, a hold at any time, a confirmed booking up to 1 hour before the start (`availability.CancelBefore`), final (journal 2026-12-25, 2-7)
 - Several courts: `court_ids` in `POST`, all or none, no limit on their number (3-1, 3-2b). A person always chooses the courts:
   no "any N free courts" mode, owner's decision (journal 2026-12-25, stage 3 closed)

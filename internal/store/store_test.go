@@ -78,13 +78,14 @@ func setup(m *testing.M) int {
 	return m.Run()
 }
 
-// insertClub adds a club and returns its id. Every test makes its own rows,
+// insertClub adds a club where an hour costs 40 GEL and returns its id. Every test makes its own rows,
 // so tests do not depend on each other and need no cleanup.
 func insertClub(t *testing.T, name, tz, opens, closes string) int64 {
 	t.Helper()
 	var id int64
 	err := testStore.pool.QueryRow(context.Background(),
-		`INSERT INTO clubs (name, timezone, opens_at, closes_at) VALUES ($1, $2, $3, $4) RETURNING id`,
+		`INSERT INTO clubs (name, timezone, opens_at, closes_at, price_per_hour, currency)
+		 VALUES ($1, $2, $3, $4, 40, 'GEL') RETURNING id`,
 		name, tz, opens, closes).Scan(&id)
 	if err != nil {
 		t.Fatalf("insert club: %v", err)
