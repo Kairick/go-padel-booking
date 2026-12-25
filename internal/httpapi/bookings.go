@@ -2,14 +2,15 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/Kairick/go-padel-booking/internal/availability"
@@ -31,7 +32,7 @@ const bookingTimeout = 3 * time.Second
 const maxBody = 4 << 10 // 4 KiB
 
 // bookingRequest is the JSON body. The fields are pointers to tell "not sent"
-// (nil) from a sent zero: encoding/json does not report missing fields.
+// (nil) from a sent zero: the json package does not report missing fields.
 type bookingRequest struct {
 	CourtID *int64  `json:"court_id"`
 	Start   *string `json:"start"` // parsed by hand, for a clear error
@@ -151,28 +152,27 @@ func readBooking(w http.ResponseWriter, r *http.Request) (courtID int64, start t
 	return *body.CourtID, start, *body.Hours, nil
 }
 
-// decodeStrict reads exactly one JSON value into dst; a field that dst does not
-// have is an error. Go's own error texts name Go types, so they are replaced.
+// decodeStrict reads exactly one JSON value into dst. An error: a field that dst
+// does not have, a field given twice, anything after the value. It uses json/v2:
+// the first version of the package takes COURT_ID for court_id and lets the last
+// of two win. Go's own error texts name Go types, so they are replaced.
 func decodeStrict(body io.Reader, dst any) error {
-	dec := json.NewDecoder(body)
-	dec.DisallowUnknownFields()
-	err := dec.Decode(dst)
+	err := json.UnmarshalRead(body, dst, json.RejectUnknownMembers(true))
 	if err == nil {
-		// Decode stops after the first value: {"hours":1}{"hours":2} would pass.
-		if _, err = dec.Token(); err == io.EOF {
-			return nil
-		}
-		return errors.New("the body must be one JSON object")
+		return nil
 	}
 	var tooBig *http.MaxBytesError
-	var wrongType *json.UnmarshalTypeError
+	var syntax *jsontext.SyntacticError // not valid JSON
+	var semantic *json.SemanticError    // valid JSON that does not fit dst
 	switch {
 	case errors.As(err, &tooBig):
 		return errors.New("the body is too large")
-	case errors.As(err, &wrongType) && wrongType.Field != "":
-		return errors.New(wrongType.Field + " has a wrong type")
-	case strings.HasPrefix(err.Error(), "json: unknown field "): // has no type of its own
-		return errors.New(strings.TrimPrefix(err.Error(), "json: "))
+	case errors.Is(err, jsontext.ErrDuplicateName) && errors.As(err, &syntax):
+		return fmt.Errorf("field %q is given twice", syntax.JSONPointer.LastToken())
+	case errors.Is(err, json.ErrUnknownName) && errors.As(err, &semantic):
+		return fmt.Errorf("unknown field %q", semantic.JSONPointer.LastToken())
+	case errors.As(err, &semantic) && semantic.JSONPointer != "": // "" is the whole body
+		return fmt.Errorf("field %q has a wrong type", semantic.JSONPointer.LastToken())
 	}
 	return errors.New("the body must be one JSON object")
 }

@@ -508,3 +508,11 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] `Storage` in the router joins the two interfaces `Catalog` and `Bookings`; each handler still sees only its own.
 - [agent] Tests through the real router: the answer and what was booked (also for a start given in UTC), 23 refusals with their text and number of queries, 6 database outcomes (the cause of a 500 only in the log). Own mistake caught before the commit: the check of the logged cause had a condition that was never true. Mutation check: 22 mutations, each fails a test.
 - [agent] Real scenario with `curl` on the compose service: Anna books court 1 for 10–12 → 201 and the court is gone from 10:00 and 11:00 in `GET /slots`; Boris 11–13 → 409; every refusal of the brief gives its code; 20 parallel requests for one time → one 201, 19 × 409; DB stopped → 500 `internal error`, the cause in the log. Test bookings deleted. `make vet test lint` green.
+
+## 2026-12-25 — Task 2-5b: Codex review of PR #45
+
+- [agent] Codex review, 3 findings, all real, each reproduced on the running service first:
+  1. A client that sends the headers and half of the body held the connection and the handler (still open after 25 s): the size limit counts bytes, not time. → `ReadTimeout` 10 s on the server; now the answer comes after 10 s and the connection is closed. Checked by hand only, no automatic test.
+  2. `encoding/json` ignores the case of names even in strict mode: `court_id: 1` with `COURT_ID: 2` booked court 2. → `encoding/json/v2` (standard library): names are exact and a field given twice is an error.
+  3. A good object followed by more than 4 KiB of spaces got "must be one JSON object". → "the body is too large"; `UnmarshalRead` of v2 reads the body to the end by itself, so the separate check of the tail is gone.
+- [agent] Mutation check of the new code, 7 mutations, each fails a test (one of them, a wrong user id, did not compile in the first round). Real scenario repeated: the three cases above, 201 and 409.
