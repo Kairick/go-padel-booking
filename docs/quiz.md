@@ -538,3 +538,12 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. Boris asks for courts 1 and 3. Court 1 has Anna's overdue hold, court 3 is paid by Vera. What does Boris get, and what is the status of Anna's booking? (where to look: `internal/store/bookings.go:98`, the `defer` with `Rollback`)
    - [owner] An error already when the courts are checked for being free; Anna's status does not change.
    - [agent] The result is right, the way is not. Nothing checks beforehand whether the courts are free: the first `SELECT` only locks their rows. `expireHolds` does make Anna's booking `expired`, then the insert into `booking_courts` fails on court 3, and `Rollback` undoes everything, so Anna's booking is `held` again, still overdue.
+
+## 2026-12-25 — Task 4-1b: `held_until` in the answers
+
+1. `Truncate` is removed. Anna sends `POST`, loses the answer and repeats it with the same key. How does the second answer differ from the first, and does the booking break? (where to look: `internal/httpapi/bookings.go:64`, 125, 161)
+   - [owner] By fractions of a second, if the answer was sent quickly; the booking does not break.
+   - [agent] Right, except that the speed does not matter: a repeat does not count the hold again, it reads the stored end. Even 10 minutes later the difference is the same, less than a microsecond: the digits PostgreSQL does not store.
+2. Anna has paid, the booking is `confirmed`, `held_until` stays in the database. Why does the client not see it? (where to look: `heldUntil`, `internal/httpapi/bookings.go:60`)
+   - [owner] It is shown only if the status is `held`.
+   - [agent] Right: for any other status `heldUntil` returns `nil`, and `omitempty` drops the field.
