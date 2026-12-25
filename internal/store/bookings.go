@@ -34,7 +34,7 @@ type NewBooking struct {
 // CreateBooking stores the booking and returns its id. Errors: ErrTimeTaken;
 // ErrUnknownUser; ErrNotFound if there is no such club or the club has no such
 // court. Opening hours are not checked here.
-func (s *Store) CreateBooking(ctx context.Context, b NewBooking) (int64, error) {
+func (s *Store) CreateBooking(ctx context.Context, req NewBooking) (int64, error) {
 	// A booking is two rows, so both are written in one transaction: all or nothing.
 	tx, err := s.pool.Begin(ctx) // takes one connection from the pool
 	if err != nil {
@@ -55,29 +55,29 @@ func (s *Store) CreateBooking(ctx context.Context, b NewBooking) (int64, error) 
 	// NO KEY: does not block inserts that only reference the court.
 	var locked int64
 	err = tx.QueryRow(ctx,
-		`SELECT id FROM courts WHERE id = $1 AND club_id = $2 FOR NO KEY UPDATE`, b.CourtID, b.ClubID,
+		`SELECT id FROM courts WHERE id = $1 AND club_id = $2 FOR NO KEY UPDATE`, req.CourtID, req.ClubID,
 	).Scan(&locked)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, fmt.Errorf("create booking: club %d, court %d: %w", b.ClubID, b.CourtID, ErrNotFound)
+		return 0, fmt.Errorf("create booking: club %d, court %d: %w", req.ClubID, req.CourtID, ErrNotFound)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("create booking: lock court %d: %w", b.CourtID, err)
+		return 0, fmt.Errorf("create booking: lock court %d: %w", req.CourtID, err)
 	}
 
 	var id int64
 	var status string
 	err = tx.QueryRow(ctx,
-		`INSERT INTO bookings (club_id, user_id) VALUES ($1, $2) RETURNING id, status`, b.ClubID, b.UserID,
+		`INSERT INTO bookings (club_id, user_id) VALUES ($1, $2) RETURNING id, status`, req.ClubID, req.UserID,
 	).Scan(&id, &status)
 	if err != nil {
-		return 0, fmt.Errorf("create booking: club %d, user %d: %w", b.ClubID, b.UserID, bookingError(err))
+		return 0, fmt.Errorf("create booking: club %d, user %d: %w", req.ClubID, req.UserID, bookingError(err))
 	}
 	_, err = tx.Exec(ctx,
 		`INSERT INTO booking_courts (booking_id, court_id, club_id, status, starts_at, ends_at)
 		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		id, b.CourtID, b.ClubID, status, b.Start, b.End)
+		id, req.CourtID, req.ClubID, status, req.Start, req.End)
 	if err != nil {
-		return 0, fmt.Errorf("create booking: club %d, court %d: %w", b.ClubID, b.CourtID, bookingError(err))
+		return 0, fmt.Errorf("create booking: club %d, court %d: %w", req.ClubID, req.CourtID, bookingError(err))
 	}
 
 	if err := tx.Commit(ctx); err != nil {

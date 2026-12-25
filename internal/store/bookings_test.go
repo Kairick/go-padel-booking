@@ -52,7 +52,7 @@ func TestCreateBookingRefused(t *testing.T) {
 	errOther := errors.New("none of our errors")
 	tests := []struct {
 		name string
-		b    NewBooking
+		req  NewBooking
 		want error
 	}{
 		{"time taken", NewBooking{user, club, court, at(11, 0), at(13, 0)}, ErrTimeTaken},
@@ -61,12 +61,13 @@ func TestCreateBookingRefused(t *testing.T) {
 		{"court of another club, busy there", NewBooking{user, club, foreignBusy, at(15, 0), at(16, 0)}, ErrNotFound},
 		{"no such club", NewBooking{user, -1, court, at(15, 0), at(16, 0)}, ErrNotFound},
 		{"no such user", NewBooking{-1, club, court, at(15, 0), at(16, 0)}, ErrUnknownUser},
+		{"no such user, time taken", NewBooking{-1, club, court, at(11, 0), at(13, 0)}, ErrUnknownUser},
 		{"90 minutes", NewBooking{user, club, court, at(15, 0), at(16, 30)}, errOther},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			before := countBookings(t)
-			_, err := testStore.CreateBooking(context.Background(), tt.b)
+			_, err := testStore.CreateBooking(context.Background(), tt.req)
 			got := err
 			switch {
 			case errors.Is(err, ErrTimeTaken):
