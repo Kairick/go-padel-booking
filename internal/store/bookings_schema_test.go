@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 	"uuid"
@@ -105,12 +106,17 @@ func TestBookingCourtOfAnotherClub(t *testing.T) {
 	}
 }
 
-func TestBookingNeedsUser(t *testing.T) {
-	club := insertClub(t, "Nobody", "Asia/Tbilisi", "08:00", "22:00")
-	_, err := testStore.pool.Exec(context.Background(), `INSERT INTO bookings (club_id, idempotency_key) VALUES ($1, $2)`, club, uuid.New())
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23502" || pgErr.ColumnName != "user_id" { // not_null_violation
-		t.Errorf("got %v, want user_id to be required", err)
+func TestBookingNeedsUserAndKey(t *testing.T) {
+	club, user := insertClub(t, "Nobody", "Asia/Tbilisi", "08:00", "22:00"), insertUser(t, "Anna")
+	for column, insert := range map[string]string{
+		"user_id":         `INSERT INTO bookings (club_id, idempotency_key) VALUES ($1, gen_random_uuid())`,
+		"idempotency_key": `INSERT INTO bookings (club_id, user_id) VALUES ($1, ` + strconv.FormatInt(user, 10) + `)`,
+	} {
+		_, err := testStore.pool.Exec(context.Background(), insert, club)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23502" || pgErr.ColumnName != column { // not_null_violation
+			t.Errorf("got %v, want %s to be required", err, column)
+		}
 	}
 }
 

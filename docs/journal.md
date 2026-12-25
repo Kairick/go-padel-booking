@@ -541,3 +541,10 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] The all-zero UUID is refused: a client that forgot to make a key could send it every time.
 - [agent] Tests: parallel requests with one key for two courts (one booking); the property test now draws keys from a small set (no two bookings with one key, every "repeat" has a stored original); a refusal leaves the key free, equal keys of two users; handler: repeat, repeat after the start, parallel repeat, another club, court, start or length. Mutation check, 16 mutations, each fails a test.
 - [agent] Real scenario with `curl`: the same request twice → the same booking; the same key for another time → 400; a new key for the same time → 409; the connection closed before reading the answer, then a retry → the booking made the first time; 20 parallel requests with one key → 20 equal answers, one booking. Test bookings deleted. `make vet test lint` green.
+
+## 2026-12-25 — Task 2-6: Codex review of PR #49
+
+- [agent] Codex review, 3 findings:
+  1. Real, fixed: the migration failed on a table with bookings. For `user_id` (2-5a) that is right, nobody knows whose they are; a key is only a random number, so old bookings get one each, then the default is dropped. Checked on a throwaway DB with two bookings; a test and a mutation check that a new booking must bring its key.
+  2. Real, not fixed: the first request is still being stored, the slot starts, and a repeat at that moment gets "already started" instead of the booking. Nothing is booked twice and the next repeat gets the booking. A second look-up would only narrow the window: the first request may still be unfinished.
+  3. Real, not fixed: a used key sent for a club that does not exist gets 404, not 400. Both are errors of the client and both are true, nothing is booked.
