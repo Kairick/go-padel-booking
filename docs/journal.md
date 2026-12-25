@@ -687,3 +687,20 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Whole seconds: the clock of the service has nanoseconds, the database microseconds, and a repeat must get the same answer. Rounded down, so the client's timer never promises more than there is.
 - [agent] Tests, mutation check: 8 mutations, each fails a test. Real scenario with `curl` on the compose service: `POST`, a repeat with the courts swapped and `GET /bookings` give the same `held_until`, 15 minutes after the request; a confirmed, a cancelled and an expired booking have none. Test bookings deleted. `make vet test lint` green.
 - [agent] Codex review of PR #64: no findings.
+
+## 2026-12-25 — Task 4-2 brief: background worker (issue #65)
+
+- [agent] Started with the brief of graceful shutdown. [owner] Not clear what the worker checks at all. [agent] Explained from the start: a new booking expires only the holds in its way, the rest would stay `held` forever, and later tasks need the moment of expiry (close the Stripe page, tell the waiting list).
+- [agent → owner] 4-2 split, the worker first: 4-2a worker, 4-2b graceful shutdown (issue #18).
+- [agent] Options for the place: A a goroutine inside the service; B a separate program; C an external cron. Options for the interval: 10 seconds or a minute. Recommended A and 10 seconds.
+- [owner] Chose A. Why: simpler. Every 10 seconds, as recommended.
+
+## 2026-12-25 — Task 4-2a: `internal/worker` (issue #65)
+
+- [agent] `worker.Run` does one pass per tick; `store.ExpireOverdueHolds` skips locked holds (`SKIP LOCKED`), so it never waits for a booking and cannot deadlock with it. Its own package: moving it to a separate program by stage 7 means a new `main`, not new logic.
+- [agent] The middleware recovers only panics in the goroutines of requests, so a pass has its own `recover`; a pass has 5 seconds.
+- [agent] Migration `000007`: an index only on held bookings, by `held_until`.
+- [agent] No clean stop yet (4-2b): if the process dies in the middle of a pass, the database rolls it back and the next pass repeats it.
+- [agent] Tests: ticks through a channel, no waiting; the worker added to the model test and to the parallel test. Mutation check, 11 mutations, each fails a test.
+- [agent] Real scenario on the compose service: an overdue hold became `expired` by itself after 6 seconds, a live hold and a paid booking stayed; the database stopped → an error in the log, `/health` 200, `/ready` 503; started again → the worker went on. Test bookings deleted. `make vet test lint` green.
+- [agent] Codex review of PR #66, 1 finding, real, not fixed: if so many overdue holds pile up that one pass needs more than 5 seconds, every pass is rolled back and nothing moves; Codex proposes batches. Measured on the local DB, one run each: 10,000 holds 0.34 s, 100,000 holds 3.1 s. It would take about 150,000 unpaid bookings at once. To be looked at again when a pass also calls Stripe (4-4, 4-6).

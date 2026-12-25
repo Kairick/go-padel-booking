@@ -152,6 +152,25 @@ func expireHolds(ctx context.Context, tx pgx.Tx, req NewBooking, now time.Time) 
 	return nil
 }
 
+// ExpireOverdueHolds marks as expired all holds that are overdue at the moment now
+// and returns their number. expireHolds removes only the holds in the way of a new
+// booking; this one is for the rest, and the background worker calls it.
+func (s *Store) ExpireOverdueHolds(ctx context.Context, now time.Time) (int64, error) {
+	// SKIP LOCKED: a hold locked by somebody else is being expired or cancelled right
+	// now, so there is no need to wait for it. If they roll back, the next call takes it.
+	// Never waiting for a hold also means no deadlocks, so no ORDER BY here.
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE bookings SET status = 'expired', updated_at = now()
+		 WHERE id IN (
+			SELECT id FROM bookings
+			WHERE status = 'held' AND held_until <= $1
+			FOR UPDATE SKIP LOCKED)`, now)
+	if err != nil {
+		return 0, fmt.Errorf("expire overdue holds: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // bookingError turns a violated constraint into our error by its name;
 // any other error is returned as it is.
 func bookingError(err error) error {
