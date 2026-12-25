@@ -630,3 +630,4 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Tests: a booking of two courts is one entry, with names whose order differs from the order of ids; cancelling returns and frees both courts.
 - [agent] Mutation check, 8 mutations, 7 fail a test. The one that survives: no `ORDER BY` in the array of names only. PostgreSQL sorts the rows for the first array and the second gets them sorted too; as far as I know this is not promised, so both keep their `ORDER BY`.
 - [agent] Real scenario with `curl` on the compose service (the second court added with SQL, `POST` takes one until 3-2b): one entry with two courts, only court 3 free in `GET /slots`; after the cancel all three are free and the list is empty. Test booking deleted. `make vet test lint` green.
+- [agent] Codex review of PR #57: no findings.
