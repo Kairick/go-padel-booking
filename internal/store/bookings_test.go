@@ -121,7 +121,7 @@ func countBookings(t *testing.T) int {
 func TestIdempotencyKey(t *testing.T) {
 	ctx := context.Background()
 	club := insertClub(t, "Repeat", "Asia/Tbilisi", "08:00", "22:00")
-	court := insertCourt(t, club, "Court 1")
+	court, second := insertCourt(t, club, "Court 1"), insertCourt(t, club, "Court 2")
 	anna, boris := insertUser(t, "Anna"), insertUser(t, "Boris")
 	key := uuid.New()
 
@@ -136,7 +136,7 @@ func TestIdempotencyKey(t *testing.T) {
 		t.Fatalf("after a refusal: got %v, want ErrNotFound", err)
 	}
 
-	id, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{court}, at(12, 0), at(14, 0)})
+	id, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{second, court}, at(12, 0), at(14, 0)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestIdempotencyKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.ID != id || b.ClubID != club || b.CourtID != court || !b.Start.Equal(at(12, 0)) || !b.End.Equal(at(14, 0)) {
+	if b.ID != id || b.ClubID != club || !slices.Equal(b.CourtIDs, []int64{court, second}) || !b.Start.Equal(at(12, 0)) || !b.End.Equal(at(14, 0)) {
 		t.Errorf("got %+v, want booking %d", b, id)
 	}
 

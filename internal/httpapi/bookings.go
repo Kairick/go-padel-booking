@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"uuid"
 
@@ -26,7 +27,7 @@ type Bookings interface {
 }
 
 // bookingTimeout bounds the database queries of one request, including the
-// wait for another booking of the same court.
+// wait for other bookings of the same courts.
 const bookingTimeout = 3 * time.Second
 
 // maxBody is far more than a booking needs; without a limit a client could
@@ -35,19 +36,20 @@ const maxBody = 4 << 10 // 4 KiB
 
 // bookingRequest is the JSON body. The fields are pointers to tell "not sent"
 // (nil) from a sent zero: the json package does not report missing fields.
+// A slice needs no pointer: not sent is nil, a sent [] is empty but not nil.
 type bookingRequest struct {
-	CourtID *int64  `json:"court_id"`
-	Start   *string `json:"start"` // parsed by hand, for a clear error
-	Hours   *int    `json:"hours"`
+	CourtIDs []int64 `json:"court_ids"`
+	Start    *string `json:"start"` // parsed by hand, for a clear error
+	Hours    *int    `json:"hours"`
 }
 
 type bookingResponse struct {
-	ID      int64     `json:"id"`
-	Status  string    `json:"status"` // a late repeat may get a booking cancelled since
-	ClubID  int64     `json:"club_id"`
-	CourtID int64     `json:"court_id"`
-	Start   time.Time `json:"start"` // in the club's zone, as in GET /slots
-	End     time.Time `json:"end"`
+	ID       int64     `json:"id"`
+	Status   string    `json:"status"` // a late repeat may get a booking cancelled since
+	ClubID   int64     `json:"club_id"`
+	CourtIDs []int64   `json:"court_ids"` // by id, not in the order of the request
+	Start    time.Time `json:"start"`     // in the club's zone, as in GET /slots
+	End      time.Time `json:"end"`
 }
 
 // bookingTimeErrors are the client's mistakes among the errors of
@@ -58,8 +60,9 @@ var bookingTimeErrors = []error{
 }
 
 // createBooking answers POST /clubs/{id}/bookings: the user from X-User-ID
-// books one court for a few hours in a row. A repeat of a request (the same
-// Idempotency-Key) books nothing and gets the first booking again.
+// books one or more courts for a few hours in a row, all of them or none. A
+// repeat of a request (the same Idempotency-Key) books nothing and gets the first
+// booking again.
 func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := requestUser(r)
@@ -77,7 +80,7 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 			writeError(w, logger, http.StatusBadRequest, "club id must be a positive integer")
 			return
 		}
-		courtID, start, hours, err := readBooking(w, r)
+		courtIDs, start, hours, err := readBooking(w, r)
 		if err != nil {
 			writeError(w, logger, http.StatusBadRequest, err.Error())
 			return
@@ -98,13 +101,14 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 		// answerRepeat answers with the booking already made with this key.
 		answerRepeat := func(b store.Booking) {
 			madeHours := int(b.End.Sub(b.Start) / time.Hour) // always whole hours, the database checks it
-			if b.ClubID != clubID || b.CourtID != courtID || !b.Start.Equal(start) || madeHours != hours {
+			// Both lists are sorted by id: the order the client wrote them in does not matter.
+			if b.ClubID != clubID || !slices.Equal(b.CourtIDs, courtIDs) || !b.Start.Equal(start) || madeHours != hours {
 				writeError(w, logger, http.StatusBadRequest, "this Idempotency-Key was used for another booking")
 				return
 			}
 			zone := club.Schedule.Location
 			writeJSON(w, logger, http.StatusCreated, bookingResponse{
-				ID: b.ID, Status: b.Status, ClubID: b.ClubID, CourtID: b.CourtID, Start: b.Start.In(zone), End: b.End.In(zone),
+				ID: b.ID, Status: b.Status, ClubID: b.ClubID, CourtIDs: b.CourtIDs, Start: b.Start.In(zone), End: b.End.In(zone),
 			})
 		}
 		// Before the rules below: a repeat sent a minute after the start of the
@@ -130,14 +134,14 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 			return
 		}
 
-		// Whether the court is free, only the database can say.
+		// Whether the courts are free, only the database can say.
 		id, err := db.CreateBooking(ctx, store.NewBooking{
-			UserID: userID, Key: key, ClubID: clubID, CourtIDs: []int64{courtID}, Start: slot.Start, End: slot.End,
+			UserID: userID, Key: key, ClubID: clubID, CourtIDs: courtIDs, Start: slot.Start, End: slot.End,
 		})
 		switch {
 		case err == nil:
 			writeJSON(w, logger, http.StatusCreated, bookingResponse{
-				ID: id, Status: store.StatusConfirmed, ClubID: clubID, CourtID: courtID, Start: slot.Start, End: slot.End,
+				ID: id, Status: store.StatusConfirmed, ClubID: clubID, CourtIDs: courtIDs, Start: slot.Start, End: slot.End,
 			})
 		case errors.Is(err, store.ErrKeyUsed):
 			// The same request came in parallel and was stored after our look-up.
@@ -148,7 +152,7 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 			}
 			answerRepeat(made)
 		case errors.Is(err, store.ErrTimeTaken):
-			writeError(w, logger, http.StatusConflict, "this time is already taken")
+			writeError(w, logger, http.StatusConflict, "this time is already taken on at least one of the courts")
 		case errors.Is(err, store.ErrUnknownUser):
 			writeError(w, logger, http.StatusUnauthorized, "unknown user")
 		case errors.Is(err, store.ErrNotFound):
@@ -183,33 +187,39 @@ func idempotencyKey(r *http.Request) (uuid.UUID, bool) {
 	return key, err == nil && key != uuid.Nil()
 }
 
-// readBooking reads the body strictly. Its errors are written for the client.
-func readBooking(w http.ResponseWriter, r *http.Request) (courtID int64, start time.Time, hours int, err error) {
+// readBooking reads the body strictly and sorts the courts by id. Its errors are
+// written for the client.
+func readBooking(w http.ResponseWriter, r *http.Request) (courtIDs []int64, start time.Time, hours int, err error) {
 	var body bookingRequest
 	if err := decodeStrict(http.MaxBytesReader(w, r.Body, maxBody), &body); err != nil {
-		return 0, time.Time{}, 0, err
+		return nil, time.Time{}, 0, err
 	}
 	switch {
-	case body.CourtID == nil:
-		err = errors.New("court_id is required")
+	case body.CourtIDs == nil:
+		err = errors.New("court_ids is required")
 	case body.Start == nil:
 		err = errors.New("start is required")
 	case body.Hours == nil:
 		err = errors.New("hours is required")
 	}
 	if err != nil {
-		return 0, time.Time{}, 0, err
+		return nil, time.Time{}, 0, err
+	}
+	slices.Sort(body.CourtIDs)
+	// After sorting equal ids are neighbours, and Compact drops them (from a copy).
+	if n := len(body.CourtIDs); n == 0 || len(slices.Compact(slices.Clone(body.CourtIDs))) != n {
+		return nil, time.Time{}, 0, errors.New("court_ids must have at least one court, each of them once")
 	}
 	start, err = time.Parse(time.RFC3339, *body.Start)
 	if err != nil {
-		return 0, time.Time{}, 0, errors.New("start must be a time with a zone, like 2026-12-27T10:00:00+04:00")
+		return nil, time.Time{}, 0, errors.New("start must be a time with a zone, like 2026-12-27T10:00:00+04:00")
 	}
-	return *body.CourtID, start, *body.Hours, nil
+	return body.CourtIDs, start, *body.Hours, nil
 }
 
 // decodeStrict reads exactly one JSON value into dst. An error: a field that dst
 // does not have, a field given twice, anything after the value. It uses json/v2:
-// the first version of the package takes COURT_ID for court_id and lets the last
+// the first version of the package takes HOURS for hours and lets the last
 // of two win. Go's own error texts name Go types, so they are replaced.
 func decodeStrict(body io.Reader, dst any) error {
 	err := json.UnmarshalRead(body, dst, json.RejectUnknownMembers(true))
@@ -227,7 +237,9 @@ func decodeStrict(body io.Reader, dst any) error {
 	case errors.Is(err, json.ErrUnknownName) && errors.As(err, &semantic):
 		return fmt.Errorf("unknown field %q", semantic.JSONPointer.LastToken())
 	case errors.As(err, &semantic) && semantic.JSONPointer != "": // "" is the whole body
-		return fmt.Errorf("field %q has a wrong type", semantic.JSONPointer.LastToken())
+		// "/court_ids/0" is the first court of the list: name the field, not the "0".
+		field, _, _ := strings.Cut(strings.TrimPrefix(string(semantic.JSONPointer), "/"), "/")
+		return fmt.Errorf("field %q has a wrong type", field)
 	}
 	return errors.New("the body must be one JSON object")
 }

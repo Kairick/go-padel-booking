@@ -631,3 +631,17 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Mutation check, 8 mutations, 7 fail a test. The one that survives: no `ORDER BY` in the array of names only. PostgreSQL sorts the rows for the first array and the second gets them sorted too; as far as I know this is not promised, so both keep their `ORDER BY`.
 - [agent] Real scenario with `curl` on the compose service (the second court added with SQL, `POST` takes one until 3-2b): one entry with two courts, only court 3 free in `GET /slots`; after the cancel all three are free and the list is empty. Test booking deleted. `make vet test lint` green.
 - [agent] Codex review of PR #57: no findings.
+
+## 2026-12-25 — Task 3-2b brief: a list of courts in `POST` (issue #58)
+
+- [agent] Brief: a repeat by `Idempotency-Key` now compares lists; Go has no built-in set (↔ `set(a) == set(b)`), slices are sorted and compared with `slices.Equal`. Options: A the order of courts does not matter; B the lists must match exactly. Recommended A.
+- [owner] Chose A. Why: the meaning is the same; what matters is that all the other parameters match, the time for example.
+- [owner] No limit on the number of courts, all of them can be booked. [agent] The other option was at most 4; the limit of 3 hours stays.
+- [agent → owner] No objection: `court_ids` replaces `court_id`; an empty list or a repeated court is 400, a court not in the club 404, one busy court 409 for the whole request, without saying which one.
+
+## 2026-12-25 — Task 3-2b: `court_ids` in `POST` (issue #58)
+
+- [agent] The courts are sorted once, when the body is read; `BookingByKey` returns them by id too, so both lists are compared as they are. The answer has the courts by id, not in the order of the request.
+- [agent] Found on the way: for a wrong element of the list the error named the field "0" (the last part of the path `/court_ids/0`). Now it names `court_ids`.
+- [agent] Tests: courts out of order, a repeat, another court and fewer courts with the same key, null, an empty list, a court twice, not a list, a text in the list. Mutation check, 10 mutations, each fails a test.
+- [agent] Real scenario with `curl` on the compose service: Anna books `[2, 1]`, a repeat with `[1, 2]` gets the same booking, the same key with other courts or another time 400; Boris `[3, 2]` 409 and court 3 stays free; 20 parallel requests for all three courts in both orders: one 201, 19 × 409. Test bookings deleted. `make vet test lint` green.
