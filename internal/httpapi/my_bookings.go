@@ -29,6 +29,8 @@ type myBookingJSON struct {
 	Courts []courtJSON `json:"courts"` // a list also for one court
 	Start  time.Time   `json:"start"`  // in the club's zone
 	End    time.Time   `json:"end"`
+	// As in the answer to POST: only for a held booking.
+	HeldUntil *time.Time `json:"held_until,omitempty"`
 }
 
 type clubJSON struct {
@@ -83,6 +85,8 @@ func toMyBooking(b store.UserBooking) myBookingJSON {
 		Courts: courts,
 		Start:  b.Start.In(b.Location),
 		End:    b.End.In(b.Location),
+
+		HeldUntil: heldUntil(b.Status, b.HeldUntil, b.Location),
 	}
 }
 

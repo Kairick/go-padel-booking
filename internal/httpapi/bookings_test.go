@@ -88,7 +88,7 @@ func TestCreateBooking(t *testing.T) {
 		before := time.Now()
 		rec, _ := postBooking(t, cat, "/clubs/1/bookings", body, "42")
 		after := time.Now()
-		want := `{"id":15,"status":"held","club_id":1,"court_ids":[7,9],"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
+		want := `{"id":15,"status":"held","club_id":1,"court_ids":[7,9],"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00","held_until":"2026-12-18T08:45:00+04:00"}` + "\n"
 		if rec.Code != http.StatusCreated || rec.Body.String() != want {
 			t.Fatalf("got %d %s, want 201 %s", rec.Code, rec.Body, want)
 		}
@@ -231,6 +231,26 @@ func TestCreateBookingRepeat(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A repeat gets held_until too, in the club's zone and whole seconds, but only while
+// the booking is held: the database keeps it for the other statuses as well.
+func TestCreateBookingRepeatHeldUntil(t *testing.T) {
+	start := time.Date(2026, 12, 18, 5, 0, 0, 0, time.UTC)
+	until := time.Date(2026, 12, 18, 4, 40, 7, 999_999_000, time.UTC)
+	for status, want := range map[string]string{
+		store.StatusHeld:      `,"held_until":"2026-12-18T08:40:07+04:00"}`,
+		store.StatusConfirmed: `"end":"2026-12-18T11:00:00+04:00"}`,
+		store.StatusExpired:   `"end":"2026-12-18T11:00:00+04:00"}`,
+	} {
+		cat := &fakeCatalog{made: &store.Booking{
+			ID: 3, Status: status, ClubID: 1, CourtIDs: []int64{7, 9}, Start: start, End: start.Add(2 * time.Hour), HeldUntil: &until,
+		}}
+		rec, _ := postBooking(t, cat, "/clubs/1/bookings", goodBooking, "42")
+		if rec.Code != http.StatusCreated || !strings.HasSuffix(rec.Body.String(), want+"\n") {
+			t.Errorf("%s: got %d %s, want 201 and %s at the end", status, rec.Code, rec.Body, want)
+		}
 	}
 }
 

@@ -177,6 +177,7 @@ type Booking struct {
 	ClubID     int64
 	CourtIDs   []int64 // by id
 	Start, End time.Time
+	HeldUntil  *time.Time // the end of the hold, also a past one; nil if there was none
 }
 
 // BookingByKey returns the user's booking made with this idempotency key, or ErrNotFound.
@@ -186,11 +187,11 @@ func (s *Store) BookingByKey(ctx context.Context, userID int64, key uuid.UUID, n
 	var b Booking
 	err := s.pool.QueryRow(ctx,
 		`SELECT b.id, CASE WHEN b.status = 'held' AND b.held_until <= $3 THEN 'expired' ELSE b.status END,
-			b.club_id, array_agg(bc.court_id ORDER BY bc.court_id), bc.starts_at, bc.ends_at
+			b.club_id, array_agg(bc.court_id ORDER BY bc.court_id), bc.starts_at, bc.ends_at, b.held_until
 		 FROM bookings b JOIN booking_courts bc ON bc.booking_id = b.id
 		 WHERE b.user_id = $1 AND b.idempotency_key = $2
 		 GROUP BY b.id, bc.starts_at, bc.ends_at`, userID, key, now,
-	).Scan(&b.ID, &b.Status, &b.ClubID, &b.CourtIDs, &b.Start, &b.End)
+	).Scan(&b.ID, &b.Status, &b.ClubID, &b.CourtIDs, &b.Start, &b.End, &b.HeldUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Booking{}, fmt.Errorf("booking of user %d by key: %w", userID, ErrNotFound)
 	}
@@ -209,6 +210,7 @@ type UserBooking struct {
 	Location   *time.Location // the club's zone
 	Courts     []Court        // by id, at least one
 	Start, End time.Time      // any zone; Location is for showing them
+	HeldUntil  *time.Time     // as in Booking
 }
 
 // selectUserBooking reads the columns in the order of scanUserBooking. JOINs, not
@@ -217,7 +219,7 @@ type UserBooking struct {
 // array_agg collects its courts. Both arrays have the same ORDER BY: the first name
 // belongs to the first id.
 const selectUserBooking = `SELECT b.id, b.status, cl.id, cl.name, cl.timezone,
-		array_agg(c.id ORDER BY c.id), array_agg(c.name ORDER BY c.id), bc.starts_at, bc.ends_at
+		array_agg(c.id ORDER BY c.id), array_agg(c.name ORDER BY c.id), bc.starts_at, bc.ends_at, b.held_until
 	FROM bookings b
 	JOIN booking_courts bc ON bc.booking_id = b.id
 	JOIN courts c ON c.id = bc.court_id
@@ -233,7 +235,7 @@ func scanUserBooking(row pgx.Row) (UserBooking, error) {
 	var tz string
 	var ids []int64
 	var names []string
-	err := row.Scan(&b.ID, &b.Status, &b.ClubID, &b.ClubName, &tz, &ids, &names, &b.Start, &b.End)
+	err := row.Scan(&b.ID, &b.Status, &b.ClubID, &b.ClubName, &tz, &ids, &names, &b.Start, &b.End, &b.HeldUntil)
 	if err != nil {
 		return UserBooking{}, err
 	}

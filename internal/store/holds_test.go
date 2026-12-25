@@ -44,7 +44,7 @@ func TestHoldExpires(t *testing.T) {
 	}
 	// Nobody has needed the court since, but a repeat of the request must not say "held".
 	for now, status := range map[time.Time]string{at(9, 15).Add(-time.Second): StatusHeld, at(9, 15): StatusExpired} {
-		if b, err := testStore.BookingByKey(ctx, anna, key, now); err != nil || b.Status != status {
+		if b, err := testStore.BookingByKey(ctx, anna, key, now); err != nil || b.Status != status || b.HeldUntil == nil || !b.HeldUntil.Equal(at(9, 15)) {
 			t.Errorf("by key at %v: got %+v, %v, want %s", now, b, err, status)
 		}
 	}

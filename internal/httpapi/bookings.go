@@ -50,6 +50,19 @@ type bookingResponse struct {
 	CourtIDs []int64   `json:"court_ids"` // by id, not in the order of the request
 	Start    time.Time `json:"start"`     // in the club's zone, as in GET /slots
 	End      time.Time `json:"end"`
+	// Pay before this moment. Only for a held booking, otherwise there is no such field.
+	HeldUntil *time.Time `json:"held_until,omitempty"`
+}
+
+// heldUntil is the end of the hold as the client sees it: in the club's zone and in
+// whole seconds (the clock of the service has nanoseconds, the database microseconds,
+// and a repeat must get the same answer). nil if the booking is not held.
+func heldUntil(status string, until *time.Time, zone *time.Location) *time.Time {
+	if status != store.StatusHeld || until == nil {
+		return nil
+	}
+	t := until.In(zone).Truncate(time.Second)
+	return &t
 }
 
 // bookingTimeErrors are the client's mistakes among the errors of
@@ -109,6 +122,7 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 			zone := club.Schedule.Location
 			writeJSON(w, logger, http.StatusCreated, bookingResponse{
 				ID: b.ID, Status: b.Status, ClubID: b.ClubID, CourtIDs: b.CourtIDs, Start: b.Start.In(zone), End: b.End.In(zone),
+				HeldUntil: heldUntil(b.Status, b.HeldUntil, zone),
 			})
 		}
 		reqNow := now() // one reading of the clock for all the checks and the hold
@@ -141,8 +155,10 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 		}, reqNow)
 		switch {
 		case err == nil:
+			until := reqNow.Add(availability.HoldFor) // as CreateBooking stores it
 			writeJSON(w, logger, http.StatusCreated, bookingResponse{
 				ID: id, Status: store.StatusHeld, ClubID: clubID, CourtIDs: courtIDs, Start: slot.Start, End: slot.End,
+				HeldUntil: heldUntil(store.StatusHeld, &until, club.Schedule.Location),
 			})
 		case errors.Is(err, store.ErrKeyUsed):
 			// The same request came in parallel and was stored after our look-up.

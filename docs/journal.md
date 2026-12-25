@@ -678,3 +678,9 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Mutation check, 22 mutations, 21 fail a test. Three survived at first, two are closed by new tests. The one left: no `ORDER BY` in `expireHolds` while `FOR UPDATE` stays. For a few holds PostgreSQL sorts them by id anyway, and I did not get another order in a test; it is not promised, so `ORDER BY` stays.
 - [agent] Real scenario on the compose service, the end of a hold moved with SQL: Anna holds courts 1 and 2, Boris gets 409; after the end the courts are back in `GET /slots`, Boris books one and Anna's hold becomes `expired` on both; 20 parallel requests over an overdue hold: one 201, 19 × 409. Migration up, down (with held, expired and confirmed rows), up. Test bookings deleted. `make vet test lint` green.
 - [agent] Codex review of PR #62, 1 finding, real, fixed: a repeat with the same key after the end of the hold still got `held`, because the database says so until somebody needs the court; the brief promised `expired`. → `BookingByKey` looks at `held_until` too. A test, 3 mutations and `curl`.
+
+## 2026-12-25 — Task 4-1b: `held_until` in the answers (issue #63)
+
+- [agent] `POST`, its repeat and `GET /bookings` give `held_until` for a held booking, in the club's zone. Other statuses have no such field, though the database keeps the old value.
+- [agent] Whole seconds: the clock of the service has nanoseconds, the database microseconds, and a repeat must get the same answer. Rounded down, so the client's timer never promises more than there is.
+- [agent] Tests, mutation check: 8 mutations, each fails a test. Real scenario with `curl` on the compose service: `POST`, a repeat with the courts swapped and `GET /bookings` give the same `held_until`, 15 minutes after the request; a confirmed, a cancelled and an expired booking have none. Test bookings deleted. `make vet test lint` green.
