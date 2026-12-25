@@ -46,7 +46,8 @@ func (f *fakeCatalog) BookingByKey(ctx context.Context, userID int64, key uuid.U
 
 const testKey = "6f1c2a9e-3b0d-4c55-9a51-0d7f3f1f2b10"
 
-const goodBooking = `{"court_id":7,"start":"2026-12-18T09:00:00+04:00","hours":2}`
+// goodBooking names the courts out of order: they are sorted on the way in.
+const goodBooking = `{"court_ids":[9,7],"start":"2026-12-18T09:00:00+04:00","hours":2}`
 
 // postBooking sends a booking with testKey to club 1, open 08:00–12:00 in Batumi, at 08:30 on 2026-12-18.
 func postBooking(t *testing.T, cat *fakeCatalog, path, body string, users ...string) (*httptest.ResponseRecorder, string) {
@@ -85,7 +86,7 @@ func TestCreateBooking(t *testing.T) {
 		before := time.Now()
 		rec, _ := postBooking(t, cat, "/clubs/1/bookings", body, "42")
 		after := time.Now()
-		want := `{"id":15,"status":"confirmed","club_id":1,"court_id":7,"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
+		want := `{"id":15,"status":"confirmed","club_id":1,"court_ids":[7,9],"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
 		if rec.Code != http.StatusCreated || rec.Body.String() != want {
 			t.Fatalf("got %d %s, want 201 %s", rec.Code, rec.Body, want)
 		}
@@ -93,7 +94,7 @@ func TestCreateBooking(t *testing.T) {
 			t.Fatalf("%d bookings, want 1", len(cat.booked))
 		}
 		b := cat.booked[0]
-		if b.UserID != 42 || b.Key != uuid.MustParse(testKey) || b.ClubID != 1 || !slices.Equal(b.CourtIDs, []int64{7}) ||
+		if b.UserID != 42 || b.Key != uuid.MustParse(testKey) || b.ClubID != 1 || !slices.Equal(b.CourtIDs, []int64{7, 9}) ||
 			b.Start.UTC().Hour() != 5 || b.End.Sub(b.Start) != 2*time.Hour {
 			t.Errorf("booked %+v", b)
 		}
@@ -122,19 +123,26 @@ func TestCreateBookingRefused(t *testing.T) {
 		{"bad club id", "/clubs/abc/bookings", goodBooking, []string{"1"}, 400, "club id", 0},
 
 		{"empty body", path, "", []string{"1"}, 400, "one JSON object", 0},
-		{"not JSON", path, "court_id=7", []string{"1"}, 400, "one JSON object", 0},
+		{"not JSON", path, "hours=2", []string{"1"}, 400, "one JSON object", 0},
 		{"a list", path, "[]", []string{"1"}, 400, "one JSON object", 0},
-		{"null", path, "null", []string{"1"}, 400, "court_id is required", 0},
+		{"null", path, "null", []string{"1"}, 400, "court_ids is required", 0},
 		{"two objects", path, goodBooking + goodBooking, []string{"1"}, 400, "one JSON object", 0},
-		{"no court", path, with(`"court_id":7,`, ""), []string{"1"}, 400, "court_id is required", 0},
-		{"no start", path, `{"court_id":7,"hours":2}`, []string{"1"}, 400, "start is required", 0},
+		{"no court", path, with(`"court_ids":[9,7],`, ""), []string{"1"}, 400, "court_ids is required", 0},
+		{"courts are null", path, with("[9,7]", "null"), []string{"1"}, 400, "court_ids is required", 0},
+		{"empty list of courts", path, with("[9,7]", "[]"), []string{"1"}, 400, "at least one court", 0},
+		{"a court twice", path, with("[9,7]", "[7,9,7]"), []string{"1"}, 400, "each of them once", 0},
+		{"null in the list", path, with("[9,7]", "[7,null]"), []string{"1"}, 400, "positive integers", 0},
+		{"negative court", path, with("[9,7]", "[7,-1]"), []string{"1"}, 400, "positive integers", 0},
+		{"courts are not a list", path, with("[9,7]", "7"), []string{"1"}, 400, `field "court_ids" has a wrong type`, 0},
+		{"a court as text", path, with("[9,7]", `[7,"9"]`), []string{"1"}, 400, `field "court_ids" has a wrong type`, 0},
+		{"no start", path, `{"court_ids":[7],"hours":2}`, []string{"1"}, 400, "start is required", 0},
 		{"no hours", path, with(`,"hours":2`, ""), []string{"1"}, 400, "hours is required", 0},
 		{"typo in a field", path, with("hours", "hour"), []string{"1"}, 400, `unknown field "hour"`, 0},
 		{"hours as text", path, with(`:2}`, `:"2"}`), []string{"1"}, 400, `field "hours" has a wrong type`, 0},
 		{"hours not whole", path, with(":2}", ":1.5}"), []string{"1"}, 400, `field "hours" has a wrong type`, 0},
-		{"name in capitals", path, with("court_id", "COURT_ID"), []string{"1"}, 400, `unknown field "COURT_ID"`, 0},
-		{"second name in capitals", path, with(`,"hours"`, `,"COURT_ID":8,"hours"`), []string{"1"}, 400, `unknown field "COURT_ID"`, 0},
-		{"field twice", path, with(`,"hours"`, `,"court_id":8,"hours"`), []string{"1"}, 400, `"court_id" is given twice`, 0},
+		{"name in capitals", path, with("court_ids", "COURT_IDS"), []string{"1"}, 400, `unknown field "COURT_IDS"`, 0},
+		{"second name in capitals", path, with(`,"hours"`, `,"COURT_IDS":[8],"hours"`), []string{"1"}, 400, `unknown field "COURT_IDS"`, 0},
+		{"field twice", path, with(`,"hours"`, `,"court_ids":[8],"hours"`), []string{"1"}, 400, `"court_ids" is given twice`, 0},
 		{"start without a zone", path, with("+04:00", ""), []string{"1"}, 400, "start must be a time with a zone", 0},
 		{"huge body", path, strings.Repeat(" ", maxBody) + goodBooking, []string{"1"}, 400, "too large", 0},
 		{"huge tail", path, goodBooking + strings.Repeat(" ", maxBody), []string{"1"}, 400, "too large", 0},
@@ -176,9 +184,9 @@ func TestCreateBookingKeyRequired(t *testing.T) {
 // started since, or when both requests came in parallel.
 func TestCreateBookingRepeat(t *testing.T) {
 	start := time.Date(2026, 12, 18, 5, 0, 0, 0, time.UTC) // 09:00 in Batumi; the database may give any zone
-	made := store.Booking{ID: 3, Status: store.StatusConfirmed, ClubID: 1, CourtID: 7, Start: start, End: start.Add(2 * time.Hour)}
+	made := store.Booking{ID: 3, Status: store.StatusConfirmed, ClubID: 1, CourtIDs: []int64{7, 9}, Start: start, End: start.Add(2 * time.Hour)}
 	change := func(f func(b *store.Booking)) *store.Booking { b := made; f(&b); return &b }
-	const same = `{"id":3,"status":"confirmed","club_id":1,"court_id":7,"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
+	const same = `{"id":3,"status":"confirmed","club_id":1,"court_ids":[7,9],"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
 	tests := []struct {
 		name   string
 		cat    *fakeCatalog
@@ -190,12 +198,13 @@ func TestCreateBookingRepeat(t *testing.T) {
 		{"repeat after the start", &fakeCatalog{made: &made}, 10, true, 0},
 		{"parallel repeat", &fakeCatalog{raced: &made}, 8, true, 1},
 		{"other club", &fakeCatalog{made: change(func(b *store.Booking) { b.ClubID = 2 })}, 8, false, 0},
-		{"other court", &fakeCatalog{made: change(func(b *store.Booking) { b.CourtID = 8 })}, 8, false, 0},
+		{"other court", &fakeCatalog{made: change(func(b *store.Booking) { b.CourtIDs = []int64{7, 8} })}, 8, false, 0},
+		{"fewer courts", &fakeCatalog{made: change(func(b *store.Booking) { b.CourtIDs = []int64{7} })}, 8, false, 0},
 		{"other start", &fakeCatalog{made: change(func(b *store.Booking) {
 			b.Start, b.End = b.Start.Add(time.Hour), b.End.Add(time.Hour)
 		})}, 8, false, 0},
 		{"other length", &fakeCatalog{made: change(func(b *store.Booking) { b.End = b.End.Add(time.Hour) })}, 8, false, 0},
-		{"parallel, other court", &fakeCatalog{raced: change(func(b *store.Booking) { b.CourtID = 8 })}, 8, false, 1},
+		{"parallel, other court", &fakeCatalog{raced: change(func(b *store.Booking) { b.CourtIDs = []int64{7, 8} })}, 8, false, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -265,7 +274,7 @@ func checkError(t *testing.T, rec *httptest.ResponseRecorder, status int, msg st
 func TestCreateBookingRepeatOfCancelled(t *testing.T) {
 	start := time.Date(2026, 12, 18, 5, 0, 0, 0, time.UTC)
 	cat := &fakeCatalog{made: &store.Booking{
-		ID: 3, Status: store.StatusCancelled, ClubID: 1, CourtID: 7, Start: start, End: start.Add(2 * time.Hour),
+		ID: 3, Status: store.StatusCancelled, ClubID: 1, CourtIDs: []int64{7, 9}, Start: start, End: start.Add(2 * time.Hour),
 	}}
 	rec, _ := postBooking(t, cat, "/clubs/1/bookings", goodBooking, "42")
 	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"status":"cancelled"`) || len(cat.booked) != 0 {

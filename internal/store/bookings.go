@@ -138,12 +138,12 @@ func bookingError(err error) error {
 	return err
 }
 
-// Booking is a stored booking of one court.
+// Booking is a stored booking.
 type Booking struct {
 	ID         int64
 	Status     string
 	ClubID     int64
-	CourtID    int64
+	CourtIDs   []int64 // by id
 	Start, End time.Time
 }
 
@@ -151,10 +151,11 @@ type Booking struct {
 func (s *Store) BookingByKey(ctx context.Context, userID int64, key uuid.UUID) (Booking, error) {
 	var b Booking
 	err := s.pool.QueryRow(ctx,
-		`SELECT b.id, b.status, b.club_id, bc.court_id, bc.starts_at, bc.ends_at
+		`SELECT b.id, b.status, b.club_id, array_agg(bc.court_id ORDER BY bc.court_id), bc.starts_at, bc.ends_at
 		 FROM bookings b JOIN booking_courts bc ON bc.booking_id = b.id
-		 WHERE b.user_id = $1 AND b.idempotency_key = $2`, userID, key,
-	).Scan(&b.ID, &b.Status, &b.ClubID, &b.CourtID, &b.Start, &b.End)
+		 WHERE b.user_id = $1 AND b.idempotency_key = $2
+		 GROUP BY b.id, bc.starts_at, bc.ends_at`, userID, key,
+	).Scan(&b.ID, &b.Status, &b.ClubID, &b.CourtIDs, &b.Start, &b.End)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Booking{}, fmt.Errorf("booking of user %d by key: %w", userID, ErrNotFound)
 	}
