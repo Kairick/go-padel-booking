@@ -138,9 +138,11 @@ func TestCreateBookingLocksInOrder(t *testing.T) {
 	wg.Go(func() {
 		_, bookErr = testStore.CreateBooking(ctx, NewBooking{user, uuid.New(), club, []int64{high, low}, at(10, 0), at(11, 0)})
 	})
+	holder := tx.Conn().PgConn().PID() // the server process of our transaction
 	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
 		if err := testStore.pool.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))`,
+			holder).Scan(&waiting); err != nil {
 			t.Fatalf("CreateBooking does not wait for the held court: %v", err)
 		}
 	}
