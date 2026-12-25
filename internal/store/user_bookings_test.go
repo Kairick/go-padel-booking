@@ -70,6 +70,9 @@ func TestListUserBookings(t *testing.T) {
 		}
 	}
 
+	if u := got[1].HeldUntil; u == nil || !u.Equal(at(12, 5)) {
+		t.Errorf("held until %v, want 12:05", u)
+	}
 	if got, err := testStore.ListUserBookings(ctx, vera, at(12, 0)); err != nil || got == nil || len(got) != 0 {
 		t.Errorf("no bookings: got %v, %v, want an empty non-nil list", got, err)
 	}
