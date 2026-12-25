@@ -514,3 +514,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. `QueryRow` takes only the first row. What would cancelling a booking of two courts return with the old query, without grouping? Would both courts be free? (where to look: `CancelBooking`, the `UPDATE`, then the reading)
    - [owner] Only one court of the two would be cancelled.
    - [agent] Not right: both would be free, only the answer would show one. The `UPDATE` changes the booking as a whole and `ON UPDATE CASCADE` copies the status to all its courts; the reading comes after and changes nothing.
+
+## 2026-12-25 — Task 3-2b: a list of courts in `POST`
+
+1. `slices.Sort` is removed from `readBooking`. Anna books `[2, 1]`, 201, the answer is lost, she sends exactly the same request with the same key. What does she get? (where to look: `internal/httpapi/bookings.go:105`, `BookingByKey`, `internal/store/bookings.go:154`)
+   - [owner] An error that the courts are already taken.
+   - [agent] An error, but another one: 400 "this Idempotency-Key was used for another booking". The key is looked up before booking; the database gives `[1, 2]`, the request says `[2, 1]`, `slices.Equal` says "different". `CreateBooking`, the only place of "already taken", is not reached.
+2. Anna asks for `[1, 2]`, 409, court 2 is busy. She sends `[1, 3]` with the same key, both are free. 201 or 400? (where to look: `CreateBooking`, where the key is stored and what `Rollback` does)
+   - [owner] The key is unique for the user, so the old booking is returned with 201.
+   - [agent] 201 is right, but it is a new booking of courts 1 and 3. There is no old one: the first request was refused, `Rollback` removed the row of `bookings` together with the key, and the key is free again.
+3. No `court_ids` at all and `"court_ids": []`: what is the difference for Go, which error does the client get? (where to look: the comment above `bookingRequest`, `readBooking`)
+   - [owner] Without the field the error comes from the check of the JSON, with an empty list at the moment of booking.
+   - [agent] The first is right. The second is also refused in `readBooking`, before any query: not sent is `nil`, "court_ids is required"; sent empty is a slice of length 0, "must have at least one court". Both are 400. `CreateBooking` has its own check (`ErrBadCourts`, 3-1), a second line of defence that a request over HTTP does not reach.
