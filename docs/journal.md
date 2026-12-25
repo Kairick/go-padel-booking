@@ -582,3 +582,5 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] The query and the reading of a row are shared with `GET /bookings` now (`selectUserBooking`, `scanUserBooking`).
 - [agent] Tests: refusals leave the booking unchanged, the limit to the second, a repeat does not touch `updated_at`, the time can be booked again; 10 parallel cancels with 10 bookings of the same time, 10 rounds: all cancels succeed, at most one booking, no deadlocks (repeated 8 times with `-race`). Mutation check, 15 mutations: one survived at first (a repeat in time rewrote `updated_at`), the test was extended; now each fails a test.
 - [agent] Real scenario with `curl`: Boris cannot cancel Anna's booking (404), Anna can, twice; the court is back in `GET /slots` and Boris books it; at 12:02 a booking for 13:00 cannot be cancelled (409), one for 14:00 can. Test bookings deleted. `make vet test lint` green.
+- [agent] Codex review of PR #52: no findings.
+- [owner] A booking made less than an hour before its start stays impossible to cancel, no exception for a wrong click. [agent] To be looked at again in stage 4, together with payment and refunds.

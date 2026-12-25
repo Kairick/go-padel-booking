@@ -466,3 +466,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
    - [owner] If nothing was found, we check whether there is such a user at all.
    - [agent] Right. If something was found, the user exists for sure: the foreign key does not allow a booking without one.
 - [owner] Asked whether `rows.Scan` writes the data into `err`. [agent] No, into the variables whose addresses it gets (`&b.ID`), by the order of columns; it returns only the error. [owner] Confusing that the result is written implicitly, inside the arguments. [agent] A hint for reading: `&` in arguments usually means "the result goes here", also in `json.UnmarshalRead` and `errors.As`.
+
+## 2026-12-25 — Task 2-7: cancel a booking
+
+1. The `UPDATE` changed no rows. What reasons are possible, and how does the code tell them apart? (where to look: `CancelBooking`)
+   - [owner] The check after the `UPDATE`: if nothing changed, two variants are possible.
+   - [agent] Right for a booking that was found: already cancelled (fine, returned as it is) or too late (`ErrTooLate`), told apart by the status. Two more reasons are caught earlier, when the booking is read: the user has no such booking (missing or somebody else's, `ErrNotFound`), or there is no such user (`ErrUnknownUser`, by `checkUser`).
+2. Why does a repeated cancel need no `Idempotency-Key`, and a repeated booking does? (where to look: the condition on `status`, the brief of 2-6)
+   - [owner] This request is idempotent already: a repeat does not change the state on the server.
+   - [agent] Right. The booking is named by its id, so "cancel number 15" twice is the same thing; "book a court" twice may be two wishes.
+3. The `UPDATE` changes only `bookings`, the busy time is in `booking_courts`. Why is the court free? (where to look: migration `000002`, the foreign key)
+   - [owner] Because of `ON UPDATE CASCADE`.
+   - [agent] Right: the database copies the new status to `booking_courts`, and the exclusion constraint and `ListBusy` skip cancelled rows.
