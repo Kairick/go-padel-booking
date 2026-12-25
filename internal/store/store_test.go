@@ -92,6 +92,18 @@ func insertClub(t *testing.T, name, tz, opens, closes string) int64 {
 	return id
 }
 
+// insertBadZoneClub deletes its club after the test: such a club breaks ListClubs.
+func insertBadZoneClub(t *testing.T, tz string) int64 {
+	t.Helper()
+	id := insertClub(t, "Bad zone", tz, "08:00", "22:00")
+	t.Cleanup(func() {
+		if _, err := testStore.pool.Exec(context.Background(), `DELETE FROM clubs WHERE id = $1`, id); err != nil {
+			t.Errorf("delete club %d: %v", id, err)
+		}
+	})
+	return id
+}
+
 func insertCourt(t *testing.T, clubID int64, name string) int64 {
 	t.Helper()
 	var id int64
@@ -162,7 +174,7 @@ func TestGetClubNotFound(t *testing.T) {
 
 func TestGetClubBadTimeZone(t *testing.T) {
 	for _, tz := range []string{"Mars/Olympus", "", "Local", "UTC", "posixrules", "EST5EDT", "Etc/GMT+4"} {
-		id := insertClub(t, "Bad zone", tz, "08:00", "22:00")
+		id := insertBadZoneClub(t, tz)
 		_, err := testStore.GetClub(context.Background(), id)
 		if err == nil || errors.Is(err, ErrNotFound) {
 			t.Errorf("time zone %q: got %v, want a time zone error", tz, err)

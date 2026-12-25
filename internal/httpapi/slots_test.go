@@ -41,6 +41,9 @@ type fakeCatalog struct {
 	raced   *store.Booking     // appears between the look-up and CreateBooking
 	keys    []string           // keys looked up, "user/key"
 
+	clubs    []store.Club // see clubs_test.go
+	clubsErr error
+
 	mine    []store.UserBooking // see my_bookings_test.go
 	mineErr error
 	mineNow time.Time

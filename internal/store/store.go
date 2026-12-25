@@ -34,6 +34,13 @@ type Club struct {
 	ID       int64
 	Name     string
 	Schedule availability.Schedule
+	Address  *string // nil: not known
+	Point    *Point  // nil: not known
+}
+
+// Point is a place on the map, in degrees.
+type Point struct {
+	Lat, Lon float64
 }
 
 // Court is a row of the courts table.
@@ -43,33 +50,67 @@ type Court struct {
 	Name   string
 }
 
-// GetClub returns the club with the given id, or ErrNotFound.
-func (s *Store) GetClub(ctx context.Context, id int64) (Club, error) {
+// selectClub is the start of every query for clubs; scanClub reads its columns.
+const selectClub = `SELECT id, name, timezone, opens_at, closes_at, address, latitude, longitude FROM clubs `
+
+func scanClub(row pgx.Row) (Club, error) {
 	var (
 		c             Club
 		tz            string
 		opens, closes pgtype.Time // time columns: microseconds since midnight, 24:00 included
+		lat, lon      *float64    // NULL → nil
 	)
-	err := s.pool.QueryRow(ctx,
-		`SELECT id, name, timezone, opens_at, closes_at FROM clubs WHERE id = $1`, id,
-	).Scan(&c.ID, &c.Name, &tz, &opens, &closes)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Club{}, fmt.Errorf("club %d: %w", id, ErrNotFound)
+	if err := row.Scan(&c.ID, &c.Name, &tz, &opens, &closes, &c.Address, &lat, &lon); err != nil {
+		return Club{}, err
 	}
-	if err != nil {
-		return Club{}, fmt.Errorf("get club %d: %w", id, err)
-	}
-
 	loc, err := loadLocation(tz)
 	if err != nil {
-		return Club{}, fmt.Errorf("club %d: %w", id, err)
+		return Club{}, fmt.Errorf("club %d: %w", c.ID, err)
 	}
 	c.Schedule = availability.Schedule{
 		Location: loc,
 		Open:     time.Duration(opens.Microseconds) * time.Microsecond,
 		Close:    time.Duration(closes.Microseconds) * time.Microsecond,
 	}
+	if lat != nil && lon != nil { // the database allows only both or none
+		c.Point = &Point{Lat: *lat, Lon: *lon}
+	}
 	return c, nil
+}
+
+// GetClub returns the club with the given id, or ErrNotFound.
+func (s *Store) GetClub(ctx context.Context, id int64) (Club, error) {
+	c, err := scanClub(s.pool.QueryRow(ctx, selectClub+`WHERE id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Club{}, fmt.Errorf("club %d: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return Club{}, fmt.Errorf("get club %d: %w", id, err)
+	}
+	return c, nil
+}
+
+// ListClubs returns all clubs by name. One club with a bad time zone fails the
+// whole list: a club that silently disappears would be harder to notice.
+func (s *Store) ListClubs(ctx context.Context) ([]Club, error) {
+	rows, err := s.pool.Query(ctx, selectClub+`ORDER BY name, id`) // names may repeat
+	if err != nil {
+		return nil, fmt.Errorf("list clubs: %w", err)
+	}
+	defer rows.Close()
+
+	clubs := []Club{}
+	for rows.Next() {
+		c, err := scanClub(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list clubs: %w", err)
+		}
+		clubs = append(clubs, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list clubs: %w", err)
+	}
+	return clubs, nil
 }
 
 // loadLocation checks the club's time zone; the database does not.
