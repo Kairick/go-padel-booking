@@ -651,3 +651,11 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Codex review, 2 findings:
   1. Real, fixed: `[7, null]` was read as `[7, 0]` and got 404 instead of 400. → ids must be positive, as the club id already must. A test, 2 mutations and `curl`.
   2. Real, not fixed: the body limit of 4 KiB is also a limit on the number of courts, against "no limit" in the brief. It still leaves room for hundreds of courts, and no club has that many.
+
+## 2026-12-25 — Stage 3 closed: 3-3 dropped, 3-4 postponed
+
+- [agent] 3-3 brief, "any N free courts": the server looks for free courts and books them, and somebody can come in between. Options: A lock all courts of the club, then choose; B choose without a lock and retry; C `SKIP LOCKED` (does not fit: a court is locked as a whole, not its time). Recommended A, the first courts by id.
+- [owner] Chose A at first, then dropped the whole mode: a person always chooses the courts. Why: the server does not know whether any courts will do; a tournament needs neighbouring ones, in a big club people would have to run between them, and ids say nothing about where the courts are.
+- [agent] 3-4 brief, the nearest time when N courts are free for some hours in a row: a separate request, or in the 409 answer, or a filter in `GET /slots`.
+- [owner] Asked what it is for. [agent] Of little use now: a client that shows `GET /slots` as a grid of courts and hours makes it visible, and it made more sense together with 3-3. Proposed to postpone it to the Telegram bot.
+- [owner] Agreed, it is superfluous; stage 3 is closed.
