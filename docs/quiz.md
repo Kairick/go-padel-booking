@@ -561,3 +561,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. Boris is booking and expires Anna's overdue hold, his transaction is not finished. The worker wakes up. What does it do with Anna's hold, and if Boris rolls back? (where to look: `ExpireOverdueHolds`, `internal/store/bookings.go`)
    - [owner] Skips it, because Boris has locked it.
    - [agent] Right. The second half was not answered: after a rollback the hold is `held` again and not locked, and the next pass, at most 10 seconds later, expires it.
+
+## 2026-12-25 — Task 4-2b: graceful shutdown
+
+1. The worker is in the middle of a pass, SIGTERM comes. Is the pass cut or finished? (where to look: `internal/worker/worker.go:26-40`)
+   - [owner] Finished, the worker sees the signal only after it.
+   - [agent] Right: during a pass it is not in `select`. The second half of the reason: the query has its own context, not the one of the stop, otherwise the signal would cut it.
+2. `stopTimeout` is 30 seconds instead of 8, a client is stuck in the middle of a request, `docker compose stop`. What happens, and why is it worse? (where to look: the comment above `stopTimeout`, `cmd/api/main.go`)
+   - [owner] Docker cuts everything after 10 seconds, no clean stop.
+   - [agent] Right: SIGKILL cannot be caught, exit 137. The worker and the pool are not closed, and the log does not say why.
+3. Why is the database closed last? (where to look: the end of `run`, `cmd/api/main.go`)
+   - [owner] The commits and rollbacks must be done first.
+   - [agent] Right. More exactly: `pool.Close` lets the connections in use finish, but gives no new ones. A request that has not reached its next query yet would get an error, and the client a 500.
