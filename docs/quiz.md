@@ -547,3 +547,17 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 2. Anna has paid, the booking is `confirmed`, `held_until` stays in the database. Why does the client not see it? (where to look: `heldUntil`, `internal/httpapi/bookings.go:60`)
    - [owner] It is shown only if the status is `held`.
    - [agent] Right: for any other status `heldUntil` returns `nil`, and `omitempty` drops the field.
+
+## 2026-12-25 — Task 4-2a: background worker
+
+- [owner] Diff question: so a goroutine is started every 10 seconds? [agent] No, once, at the start of the service. It lives as long as the service and wakes up every 10 seconds (↔ one `asyncio.create_task` with `while True` inside), so two passes never run at the same time.
+
+1. The word `go` is removed before `worker.Run`. What happens to the API? (where to look: `cmd/api/main.go:50` and below, `internal/worker/worker.go:27`)
+   - [owner] The API does not start, everything hangs on the worker.
+   - [agent] Right: `Run` never returns, so `net.Listen` below is not reached and the port is not even open. The worker itself works.
+2. A panic in a pass: what happens now, and what without `recover`? (where to look: `internal/worker/worker.go:34-36`)
+   - [owner] Now a line in the log, otherwise the main service would fall.
+   - [agent] Right. And after the line in the log the next pass runs as usual: `recover` is around one pass, not around the loop.
+3. Boris is booking and expires Anna's overdue hold, his transaction is not finished. The worker wakes up. What does it do with Anna's hold, and if Boris rolls back? (where to look: `ExpireOverdueHolds`, `internal/store/bookings.go`)
+   - [owner] Skips it, because Boris has locked it.
+   - [agent] Right. The second half was not answered: after a rollback the hold is `held` again and not locked, and the next pass, at most 10 seconds later, expires it.
