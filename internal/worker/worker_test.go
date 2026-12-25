@@ -26,25 +26,30 @@ func (f *fakeHolds) ExpireOverdueHolds(ctx context.Context, now time.Time) (int6
 		f.t.Errorf("call %d: now is %v, want %v", f.calls, now, clock)
 	}
 	f.calls++
-	return f.passes[f.calls-1]()
+	n, err := f.passes[f.calls-1]()
+	if ctx.Err() != nil {
+		f.t.Errorf("call %d: the stop has cut the pass", f.calls)
+	}
+	return n, err
 }
 
 // One pass per tick; an error or a panic does not stop the next pass; an empty pass
-// leaves nothing in the log.
+// leaves nothing in the log. A stop in the middle of a pass lets it finish.
 func TestRun(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
 	db := &fakeHolds{t: t, passes: []func() (int64, error){
 		func() (int64, error) { return 0, errors.New("database is down") },
 		func() (int64, error) { panic("a bug") },
 		func() (int64, error) { return 0, nil },
-		func() (int64, error) { return 3, nil },
+		func() (int64, error) { stop(); return 3, nil },
 	}}
 	var logs bytes.Buffer
 	ticks := make(chan time.Time, len(db.passes))
 	for range db.passes {
 		ticks <- time.Time{}
 	}
-	close(ticks) // Run takes what is in the channel, then returns
-	Run(ticks, slog.New(slog.NewTextHandler(&logs, nil)), db, func() time.Time { return clock })
+	Run(ctx, ticks, slog.New(slog.NewTextHandler(&logs, nil)), db, func() time.Time { return clock })
 
 	if db.calls != len(db.passes) {
 		t.Errorf("%d passes, want %d", db.calls, len(db.passes))
@@ -57,6 +62,22 @@ func TestRun(t *testing.T) {
 	for i, w := range want {
 		if !strings.Contains(lines[i], w) || strings.Contains(lines[i], "level=ERROR") != (i < 2) {
 			t.Errorf("line %d: %s, want %q", i, lines[i], w)
+		}
+	}
+}
+
+// The stop and a tick are both there: no pass begins. Many rounds, because select
+// chooses at random and one round may be right by luck.
+func TestRunStopsBeforeTick(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	db := &fakeHolds{t: t, passes: []func() (int64, error){func() (int64, error) { return 0, nil }}}
+	for range 50 {
+		ticks := make(chan time.Time, 1)
+		ticks <- time.Time{}
+		Run(ctx, ticks, slog.New(slog.DiscardHandler), db, func() time.Time { return clock })
+		if db.calls != 0 {
+			t.Fatal("a pass began after the stop")
 		}
 	}
 }

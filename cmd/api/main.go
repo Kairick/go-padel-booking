@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -35,20 +37,33 @@ func main() {
 		logger.Error("server stopped", "err", err)
 		os.Exit(1)
 	}
+	logger.Info("stopped")
 }
 
+// stopTimeout is how long a stop waits for the requests in flight. Owner's decision:
+// enough for a booking (up to 3 seconds of queries), a very slow client is cut off.
+// Docker kills the process 10 seconds after SIGTERM, so it must be less than that.
+const stopTimeout = 8 * time.Second
+
+// closeTimeout is for closing the database pool after that: together still less than 10.
+const closeTimeout = time.Second
+
+// run works until Ctrl+C or SIGTERM (docker stop, Kubernetes), then stops cleanly.
 func run(cfg config.Config, logger *slog.Logger) error {
+	// These signals cancel ctx instead of killing the process at once.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// After the first signal give them their usual meaning back: a second Ctrl+C kills.
+	context.AfterFunc(ctx, stop)
+
 	pool, err := openPool(cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+	defer closePool(pool.Close, logger, closeTimeout)
 	checkDatabase(pool, logger)
 
 	st := store.New(pool)
-	// Runs beside the server until the process ends (↔ asyncio.create_task).
-	go worker.Run(time.NewTicker(worker.Interval).C, logger, st, time.Now)
-
 	srv := &http.Server{
 		Addr:    ":" + strconv.Itoa(cfg.Port),
 		Handler: httpapi.NewRouter(logger, pool, st, time.Now),
@@ -66,7 +81,39 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	logger.Info("listening", "addr", ln.Addr().String())
-	return srv.Serve(ln)
+
+	// The worker runs beside the server (↔ asyncio.create_task).
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone) // a closed channel is "ready" for everybody who waits for it
+		worker.Run(ctx, time.NewTicker(worker.Interval).C, logger, st, time.Now)
+	}()
+
+	err = serve(ctx, srv, ln, logger, stopTimeout)
+	stop()       // if the server failed by itself, the worker does not know yet
+	<-workerDone // its last pass is at most 5 seconds and runs while serve waits
+	return err   // then the deferred closePool: nobody needs the database any more
+}
+
+// serve answers requests until ctx is cancelled, then takes no new ones and waits up
+// to timeout for those in flight. An error: the server failed, or some were cut off.
+func serve(ctx context.Context, srv *http.Server, ln net.Listener, logger *slog.Logger, timeout time.Duration) error {
+	failed := make(chan error, 1) // room for one value: the goroutine never waits for a reader
+	go func() { failed <- srv.Serve(ln) }()
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+
+	logger.Info("stopping, waiting for requests in flight", "timeout", timeout.String())
+	stopCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if err := srv.Shutdown(stopCtx); err != nil {
+		_ = srv.Close() // closes the connections, which also cancels the queries of their handlers
+		return fmt.Errorf("stop: some requests were cut off after %v: %w", timeout, err)
+	}
+	return nil
 }
 
 // openPool creates the one pool for the whole process, shared by all requests.
@@ -79,6 +126,22 @@ func openPool(databaseURL string) (*pgxpool.Pool, error) {
 		return nil, errors.New("database: DATABASE_URL is not a valid PostgreSQL URL (details hidden: they may contain the password)")
 	}
 	return pool, nil
+}
+
+// closePool waits for the pool to close, but not longer than timeout. If the database
+// hangs, pgx can wait for its connections up to 15 seconds, and Docker would kill the
+// process first. The end of the process closes the connections anyway.
+func closePool(closeFn func(), logger *slog.Logger, timeout time.Duration) {
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		closeFn()
+	}()
+	select {
+	case <-closed:
+	case <-time.After(timeout):
+		logger.Warn("database connections did not close in time", "timeout", timeout.String())
+	}
 }
 
 // checkDatabase logs whether the database answers at startup. Not fatal by

@@ -88,7 +88,9 @@ keep the two in sync when changing either. CI also builds the Docker image (`doc
 
 Env vars (`internal/config`): `PORT` (8080), `LOG_LEVEL` (info: debug/info/warn/error),
 `LOG_FORMAT` (text: text/json), `DATABASE_URL` (required, no default; holds a password, never log it).
-Invalid or missing value → error and exit code 1. In fish: `env PORT=9090 make run`.
+Invalid or missing value → error and exit code 1.
+Stop (Ctrl+C, SIGTERM): requests in flight get up to 8 seconds (`stopTimeout`), exit code 0, or 1 if some were cut off; a second
+signal kills at once (journal 2026-12-25, 4-2b). In fish: `env PORT=9090 make run`.
 DB down at start is not fatal: the service starts, `/ready` is 503 until the DB answers (journal 1-2).
 
 ## Stack
