@@ -33,6 +33,9 @@ type fakeCatalog struct {
 	ids       []int64
 	deadlines []time.Time // zero time: the context had no deadline
 	during    availability.Interval
+	busyNow   time.Time // the clock given to ListBusy
+	bookedNow time.Time // and to CreateBooking
+	keyNow    time.Time // and to BookingByKey
 
 	bookErr error              // see CreateBooking in bookings_test.go
 	booked  []store.NewBooking // what it was asked to book
@@ -77,9 +80,9 @@ func (f *fakeCatalog) ListCourts(ctx context.Context, clubID int64) ([]store.Cou
 	return f.courts, f.courtsErr
 }
 
-func (f *fakeCatalog) ListBusy(ctx context.Context, clubID int64, during availability.Interval) (map[int64][]availability.Interval, error) {
+func (f *fakeCatalog) ListBusy(ctx context.Context, clubID int64, during availability.Interval, now time.Time) (map[int64][]availability.Interval, error) {
 	f.record(ctx, clubID)
-	f.during = during
+	f.during, f.busyNow = during, now
 	return f.busy, f.busyErr
 }
 
@@ -330,6 +333,9 @@ func TestSlotsAsksForOpenHours(t *testing.T) {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/clubs/1/slots?date="+tt.date, nil))
 		start, end := cat.during.Start.UTC().Format(time.RFC3339), cat.during.End.UTC().Format(time.RFC3339)
+		if !cat.busyNow.Equal(clock()) {
+			t.Errorf("%s: busy at %v, want the clock of the request", tt.zone, cat.busyNow)
+		}
 		if rec.Code != http.StatusOK || start != tt.start || end != tt.end {
 			t.Errorf("%s %s: status %d, asked for %s – %s, want %s – %s", tt.zone, tt.date, rec.Code, start, end, tt.start, tt.end)
 		}

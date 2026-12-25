@@ -35,8 +35,11 @@ func TestCancelBooking(t *testing.T) {
 	court, second := insertCourt(t, club, "Court 1"), insertCourt(t, club, "Court 2")
 	anna, boris := insertUser(t, "Anna"), insertUser(t, "Boris")
 	key := uuid.New()
-	id, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{court, second}, at(12, 0), at(14, 0)})
+	id, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{court, second}, at(12, 0), at(14, 0)}, at(9, 0))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := setStatus(id, StatusConfirmed); err != nil {
 		t.Fatal(err)
 	}
 	created := updatedAt(t, id, StatusConfirmed)
@@ -83,11 +86,11 @@ func TestCancelBooking(t *testing.T) {
 		}
 	}
 	// The key of the cancelled booking still finds it, with its status.
-	if made, err := testStore.BookingByKey(ctx, anna, key); err != nil || made.ID != id || made.Status != StatusCancelled {
+	if made, err := testStore.BookingByKey(ctx, anna, key, at(9, 0)); err != nil || made.ID != id || made.Status != StatusCancelled {
 		t.Errorf("by key: got %+v, %v", made, err)
 	}
 	// The time is free for others, on both courts.
-	if _, err := testStore.CreateBooking(ctx, NewBooking{boris, uuid.New(), club, []int64{court, second}, at(13, 0), at(15, 0)}); err != nil {
+	if _, err := testStore.CreateBooking(ctx, NewBooking{boris, uuid.New(), club, []int64{court, second}, at(13, 0), at(15, 0)}, at(9, 0)); err != nil {
 		t.Errorf("book the freed time: %v", err)
 	}
 }
@@ -101,7 +104,7 @@ func TestParallelCancelAndBook(t *testing.T) {
 	anna, boris := insertUser(t, "Anna"), insertUser(t, "Boris")
 	for round := range 10 {
 		start, end := at(10+round, 0), at(11+round, 0)
-		id, err := testStore.CreateBooking(ctx, NewBooking{anna, uuid.New(), club, []int64{court}, start, end})
+		id, err := testStore.CreateBooking(ctx, NewBooking{anna, uuid.New(), club, []int64{court}, start, end}, at(9, 0))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +113,7 @@ func TestParallelCancelAndBook(t *testing.T) {
 		for i := range 10 {
 			wg.Go(func() { _, cancels[i] = testStore.CancelBooking(ctx, anna, id, start) })
 			wg.Go(func() {
-				_, books[i] = testStore.CreateBooking(ctx, NewBooking{boris, uuid.New(), club, []int64{court}, start, end})
+				_, books[i] = testStore.CreateBooking(ctx, NewBooking{boris, uuid.New(), club, []int64{court}, start, end}, at(9, 0))
 			})
 		}
 		wg.Wait()

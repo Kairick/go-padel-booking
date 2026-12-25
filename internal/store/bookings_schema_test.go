@@ -18,7 +18,7 @@ func insertBooking(t *testing.T, clubID int64) int64 {
 	t.Helper()
 	var id int64
 	err := testStore.pool.QueryRow(context.Background(),
-		`INSERT INTO bookings (club_id, user_id, idempotency_key) VALUES ($1, $2, $3) RETURNING id`,
+		`INSERT INTO bookings (club_id, user_id, idempotency_key, status) VALUES ($1, $2, $3, 'confirmed') RETURNING id`,
 		clubID, insertUser(t, "Any"), uuid.New()).Scan(&id)
 	if err != nil {
 		t.Fatalf("insert booking: %v", err)
@@ -106,17 +106,25 @@ func TestBookingCourtOfAnotherClub(t *testing.T) {
 	}
 }
 
-func TestBookingNeedsUserAndKey(t *testing.T) {
+func TestBookingRequiredColumns(t *testing.T) {
 	club, user := insertClub(t, "Nobody", "Asia/Tbilisi", "08:00", "22:00"), insertUser(t, "Anna")
 	for column, insert := range map[string]string{
-		"user_id":         `INSERT INTO bookings (club_id, idempotency_key) VALUES ($1, gen_random_uuid())`,
-		"idempotency_key": `INSERT INTO bookings (club_id, user_id) VALUES ($1, ` + strconv.FormatInt(user, 10) + `)`,
+		"user_id":         `INSERT INTO bookings (club_id, idempotency_key, status) VALUES ($1, gen_random_uuid(), 'confirmed')`,
+		"idempotency_key": `INSERT INTO bookings (club_id, user_id, status) VALUES ($1, ` + strconv.FormatInt(user, 10) + `, 'confirmed')`,
+		"status":          `INSERT INTO bookings (club_id, user_id, idempotency_key) VALUES ($1, ` + strconv.FormatInt(user, 10) + `, gen_random_uuid())`,
 	} {
 		_, err := testStore.pool.Exec(context.Background(), insert, club)
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != "23502" || pgErr.ColumnName != column { // not_null_violation
 			t.Errorf("got %v, want %s to be required", err, column)
 		}
+	}
+}
+
+func TestHoldNeedsEnd(t *testing.T) {
+	err := setStatus(insertBooking(t, insertClub(t, "Endless", "Asia/Tbilisi", "08:00", "22:00")), StatusHeld)
+	if got := violated(t, err); got != "bookings_hold_has_end" {
+		t.Errorf("violated %q, want bookings_hold_has_end", got)
 	}
 }
 

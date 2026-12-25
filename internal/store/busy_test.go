@@ -18,7 +18,7 @@ func TestListBusy(t *testing.T) {
 	user := insertUser(t, "Anna")
 	book := func(club, court int64, from, to int) int64 {
 		t.Helper()
-		id, err := testStore.CreateBooking(context.Background(), NewBooking{user, uuid.New(), club, []int64{court}, at(from, 0), at(to, 0)})
+		id, err := testStore.CreateBooking(context.Background(), NewBooking{user, uuid.New(), club, []int64{court}, at(from, 0), at(to, 0)}, at(9, 0))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -36,7 +36,7 @@ func TestListBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := testStore.ListBusy(context.Background(), club, availability.Interval{Start: at(10, 0), End: at(20, 0)})
+	got, err := testStore.ListBusy(context.Background(), club, availability.Interval{Start: at(10, 0), End: at(20, 0)}, at(9, 0))
 	if err != nil {
 		t.Fatal(err)
 	}

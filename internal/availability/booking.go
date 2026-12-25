@@ -14,6 +14,10 @@ const MaxHours = 3
 // Owner's decision: later the club has no time to sell the court again.
 const CancelBefore = time.Hour
 
+// HoldFor is how long a new booking keeps its courts while it waits for payment.
+// Owner's decision: a court must not stand idle for long.
+const HoldFor = 15 * time.Minute
+
 // Errors of BookingTime, together with those of CheckDate: the client's mistake.
 var (
 	ErrBadHours       = errors.New("a booking is 1 to 3 hours long")

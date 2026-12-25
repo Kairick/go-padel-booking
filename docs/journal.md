@@ -659,3 +659,22 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] 3-4 brief, the nearest time when N courts are free for some hours in a row: a separate request, or in the 409 answer, or a filter in `GET /slots`.
 - [owner] Asked what it is for. [agent] Of little use now: a client that shows `GET /slots` as a grid of courts and hours makes it visible, and it made more sense together with 3-3. Proposed to postpone it to the Telegram bot.
 - [owner] Agreed, it is superfluous; stage 3 is closed.
+
+## 2026-12-25 — Stage 4 plan and task 4-1 brief: hold a court (issue #61)
+
+- [agent → owner] Plan of stage 4: 4-1 hold, 4-2 background worker, 4-3 price, 4-4 create a Stripe payment, 4-5 webhook, 4-6 the race "paid at the moment of expiry", 4-7 cancel and refund. Graceful shutdown (issue #18) moves from stage 7 to 4-2: the worker has to stop anyway.
+- [agent] Brief: a hold is like a Redis key with a TTL, but PostgreSQL removes nothing by itself, and the exclusion constraint cannot say `held_until > now()` (tried: "functions in index predicate must be marked IMMUTABLE"). So somebody must write `expired`. Options: A the new booking itself removes the overdue holds in its way (lazy expiration); B only a background worker; C holds in Redis. Recommended A.
+- [owner] Asked how A works, then chose it. Why: a convenient mechanism.
+- [owner] A hold lasts 15 minutes, not 30. Why: a court must not stand idle for long. [agent] Stripe's payment page lives at least 30 minutes, so we will have to close it ourselves (4-4 or 4-6).
+- [agent → owner] No objection: `POST` answers `held` and `held_until`; `GET /bookings` shows live holds; a hold can be cancelled at any time; a repeat with the same key after the end gets the same booking, `expired`. Split: 4-1a database and store, 4-1b the answers of the API.
+
+## 2026-12-25 — Task 4-1a: holds in the database and `internal/store` (issue #61)
+
+- [agent] Migration `000006`: statuses `held` and `expired`, `held_until`; the constraint counts `held` and `confirmed`. `status` has no default any more: a forgotten status must not become a booking nobody paid for. Rolling back turns holds into `cancelled`.
+- [agent] `expireHolds` runs in the transaction of `CreateBooking`, after the courts are locked. An overdue hold may have other courts too, so two bookings of different courts can remove the same holds: they are locked by ascending id, like the courts.
+- [agent] The time is the clock of the service, given as a parameter, as in `ListUserBookings`: tests need no waiting.
+- [agent] Until 4-5 nothing in the API can confirm a booking: every booking expires in 15 minutes. `POST` already answers `held`; `held_until` comes in 4-1b.
+- [agent] Tests: the limit to the second, a refusal expires nothing, 20 parallel bookings over the same overdue holds, a property test against a model (random bookings, cancels, payments, a moving clock).
+- [agent] Mutation check, 22 mutations, 21 fail a test. Three survived at first, two are closed by new tests. The one left: no `ORDER BY` in `expireHolds` while `FOR UPDATE` stays. For a few holds PostgreSQL sorts them by id anyway, and I did not get another order in a test; it is not promised, so `ORDER BY` stays.
+- [agent] Real scenario on the compose service, the end of a hold moved with SQL: Anna holds courts 1 and 2, Boris gets 409; after the end the courts are back in `GET /slots`, Boris books one and Anna's hold becomes `expired` on both; 20 parallel requests over an overdue hold: one 201, 19 × 409. Migration up, down (with held, expired and confirmed rows), up. Test bookings deleted. `make vet test lint` green.
+- [agent] Codex review of PR #62, 1 finding, real, fixed: a repeat with the same key after the end of the hold still got `held`, because the database says so until somebody needs the court; the brief promised `expired`. → `BookingByKey` looks at `held_until` too. A test, 3 mutations and `curl`.

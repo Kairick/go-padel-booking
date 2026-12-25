@@ -19,8 +19,9 @@ import (
 	"github.com/Kairick/go-padel-booking/internal/store"
 )
 
-func (f *fakeCatalog) CreateBooking(ctx context.Context, req store.NewBooking) (int64, error) {
+func (f *fakeCatalog) CreateBooking(ctx context.Context, req store.NewBooking, now time.Time) (int64, error) {
 	f.record(ctx, req.ClubID)
+	f.bookedNow = now
 	f.booked = append(f.booked, req)
 	if f.raced != nil {
 		f.made = f.raced
@@ -32,8 +33,9 @@ func (f *fakeCatalog) CreateBooking(ctx context.Context, req store.NewBooking) (
 	return 15, nil
 }
 
-func (f *fakeCatalog) BookingByKey(ctx context.Context, userID int64, key uuid.UUID) (store.Booking, error) {
+func (f *fakeCatalog) BookingByKey(ctx context.Context, userID int64, key uuid.UUID, now time.Time) (store.Booking, error) {
 	f.record(ctx, 1)
+	f.keyNow = now
 	f.keys = append(f.keys, fmt.Sprintf("%d/%s", userID, key))
 	if f.keyErr != nil {
 		return store.Booking{}, f.keyErr
@@ -86,7 +88,7 @@ func TestCreateBooking(t *testing.T) {
 		before := time.Now()
 		rec, _ := postBooking(t, cat, "/clubs/1/bookings", body, "42")
 		after := time.Now()
-		want := `{"id":15,"status":"confirmed","club_id":1,"court_ids":[7,9],"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
+		want := `{"id":15,"status":"held","club_id":1,"court_ids":[7,9],"start":"2026-12-18T09:00:00+04:00","end":"2026-12-18T11:00:00+04:00"}` + "\n"
 		if rec.Code != http.StatusCreated || rec.Body.String() != want {
 			t.Fatalf("got %d %s, want 201 %s", rec.Code, rec.Body, want)
 		}
@@ -97,6 +99,9 @@ func TestCreateBooking(t *testing.T) {
 		if b.UserID != 42 || b.Key != uuid.MustParse(testKey) || b.ClubID != 1 || !slices.Equal(b.CourtIDs, []int64{7, 9}) ||
 			b.Start.UTC().Hour() != 5 || b.End.Sub(b.Start) != 2*time.Hour {
 			t.Errorf("booked %+v", b)
+		}
+		if want := time.Date(2026, 12, 18, 4, 30, 0, 0, time.UTC); !cat.bookedNow.Equal(want) {
+			t.Errorf("held from %v, want the clock of the request, %v", cat.bookedNow, want)
 		}
 		for i, dl := range cat.deadlines {
 			if dl.Before(before.Add(bookingTimeout)) || dl.After(after.Add(bookingTimeout)) {
@@ -216,6 +221,9 @@ func TestCreateBookingRepeat(t *testing.T) {
 			}
 			if len(tt.cat.booked) != tt.booked {
 				t.Errorf("CreateBooking called %d times, want %d", len(tt.cat.booked), tt.booked)
+			}
+			if now := tt.cat.keyNow.UTC(); now.Hour() != tt.hour-4 || now.Minute() != 30 {
+				t.Errorf("looked up at %v, want the clock of the request", now)
 			}
 			for _, k := range tt.cat.keys {
 				if k != "42/"+testKey {

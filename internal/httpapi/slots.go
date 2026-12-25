@@ -19,7 +19,7 @@ import (
 type Catalog interface {
 	GetClub(ctx context.Context, id int64) (store.Club, error)
 	ListCourts(ctx context.Context, clubID int64) ([]store.Court, error)
-	ListBusy(ctx context.Context, clubID int64, during availability.Interval) (map[int64][]availability.Interval, error)
+	ListBusy(ctx context.Context, clubID int64, during availability.Interval, now time.Time) (map[int64][]availability.Interval, error)
 }
 
 // dateLayout is YYYY-MM-DD. Go layouts are written as the reference time
@@ -108,7 +108,7 @@ func slots(logger *slog.Logger, catalog Catalog, now func() time.Time) http.Hand
 			internalError(w, logger, "slots: open hours", err)
 			return
 		}
-		booked, err := catalog.ListBusy(ctx, clubID, hours)
+		booked, err := catalog.ListBusy(ctx, clubID, hours, reqNow)
 		if err != nil {
 			internalError(w, logger, "slots: list busy time", err)
 			return

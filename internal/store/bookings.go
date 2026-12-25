@@ -35,8 +35,10 @@ var ErrTooLate = errors.New("too late to cancel")
 
 // Values of bookings.status.
 const (
-	StatusConfirmed = "confirmed"
+	StatusHeld      = "held"      // waits for payment, takes its courts until held_until
+	StatusConfirmed = "confirmed" // takes its courts
 	StatusCancelled = "cancelled"
+	StatusExpired   = "expired" // a hold nobody paid for in time
 )
 
 // NewBooking is what CreateBooking needs: user UserID books one or more
@@ -50,10 +52,11 @@ type NewBooking struct {
 	Start, End time.Time
 }
 
-// CreateBooking books all the courts or none and returns the booking's id. Errors:
+// CreateBooking holds all the courts or none for availability.HoldFor from now, and
+// returns the booking's id. Holds of others that are overdue do not count. Errors:
 // ErrTimeTaken; ErrKeyUsed; ErrUnknownUser; ErrBadCourts; ErrNotFound if there is no
 // such club or the club does not have one of the courts. Opening hours are not checked here.
-func (s *Store) CreateBooking(ctx context.Context, req NewBooking) (int64, error) {
+func (s *Store) CreateBooking(ctx context.Context, req NewBooking, now time.Time) (int64, error) {
 	// Checked here because the database would accept a booking without courts.
 	courts := slices.Clone(req.CourtIDs) // the caller's slice stays as it is
 	slices.Sort(courts)                  // Compact drops only neighbours
@@ -92,15 +95,19 @@ func (s *Store) CreateBooking(ctx context.Context, req NewBooking) (int64, error
 		return 0, fmt.Errorf("create booking: club %d, courts %v: %w", req.ClubID, req.CourtIDs, ErrNotFound)
 	}
 
+	if err := expireHolds(ctx, tx, req, now); err != nil {
+		return 0, fmt.Errorf("create booking: %w", err)
+	}
+
 	// The key is stored by the same INSERT as the booking: there is no moment when
 	// one exists without the other. A parallel request with the same key waits here
 	// until this transaction ends, then gets ErrKeyUsed (or books, if we rolled back).
 	var id int64
-	var status string
 	err = tx.QueryRow(ctx,
-		`INSERT INTO bookings (club_id, user_id, idempotency_key) VALUES ($1, $2, $3) RETURNING id, status`,
-		req.ClubID, req.UserID, req.Key,
-	).Scan(&id, &status)
+		`INSERT INTO bookings (club_id, user_id, idempotency_key, status, held_until)
+		 VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		req.ClubID, req.UserID, req.Key, StatusHeld, now.Add(availability.HoldFor),
+	).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("create booking: club %d, user %d: %w", req.ClubID, req.UserID, bookingError(err))
 	}
@@ -109,7 +116,7 @@ func (s *Store) CreateBooking(ctx context.Context, req NewBooking) (int64, error
 	_, err = tx.Exec(ctx,
 		`INSERT INTO booking_courts (booking_id, court_id, club_id, status, starts_at, ends_at)
 		 SELECT $1::bigint, unnest($2::bigint[]), $3::bigint, $4::text, $5::timestamptz, $6::timestamptz`,
-		id, req.CourtIDs, req.ClubID, status, req.Start, req.End)
+		id, req.CourtIDs, req.ClubID, StatusHeld, req.Start, req.End)
 	if err != nil {
 		return 0, fmt.Errorf("create booking: club %d, courts %v: %w", req.ClubID, req.CourtIDs, bookingError(err))
 	}
@@ -118,6 +125,31 @@ func (s *Store) CreateBooking(ctx context.Context, req NewBooking) (int64, error
 		return 0, fmt.Errorf("create booking: commit: %w", err)
 	}
 	return id, nil
+}
+
+// expireHolds marks as expired the overdue holds that are in the way of req, so
+// that booking_courts_no_overlap lets it in. The constraint cannot do it by itself:
+// it sees only the status, not the time. Runs in the transaction of the booking: if
+// the booking fails, the holds stay as they were, overdue, for the next one.
+func expireHolds(ctx context.Context, tx pgx.Tx, req NewBooking, now time.Time) error {
+	// The courts are locked, but an overdue hold may also have other courts, whose
+	// bookings run in parallel and remove the same hold. ORDER BY ... FOR UPDATE:
+	// everybody locks the holds from the smallest id up, against deadlocks, as with
+	// the courts. Whoever waited sees that the status has changed and skips the row.
+	_, err := tx.Exec(ctx,
+		`UPDATE bookings SET status = 'expired', updated_at = now()
+		 WHERE id IN (
+			SELECT b.id FROM bookings b
+			WHERE b.status = 'held' AND b.held_until <= $1
+			  AND b.id IN (SELECT bc.booking_id FROM booking_courts bc
+				WHERE bc.court_id = ANY($2) AND bc.status IN ('held', 'confirmed')
+				  AND tstzrange(bc.starts_at, bc.ends_at) && tstzrange($3, $4))
+			ORDER BY b.id FOR UPDATE)`,
+		now, req.CourtIDs, req.Start, req.End)
+	if err != nil {
+		return fmt.Errorf("expire holds on courts %v: %w", req.CourtIDs, err)
+	}
+	return nil
 }
 
 // bookingError turns a violated constraint into our error by its name;
@@ -148,13 +180,16 @@ type Booking struct {
 }
 
 // BookingByKey returns the user's booking made with this idempotency key, or ErrNotFound.
-func (s *Store) BookingByKey(ctx context.Context, userID int64, key uuid.UUID) (Booking, error) {
+// A hold overdue at the moment now is returned as expired, though the database may
+// still say held: nobody has needed its courts yet (expireHolds).
+func (s *Store) BookingByKey(ctx context.Context, userID int64, key uuid.UUID, now time.Time) (Booking, error) {
 	var b Booking
 	err := s.pool.QueryRow(ctx,
-		`SELECT b.id, b.status, b.club_id, array_agg(bc.court_id ORDER BY bc.court_id), bc.starts_at, bc.ends_at
+		`SELECT b.id, CASE WHEN b.status = 'held' AND b.held_until <= $3 THEN 'expired' ELSE b.status END,
+			b.club_id, array_agg(bc.court_id ORDER BY bc.court_id), bc.starts_at, bc.ends_at
 		 FROM bookings b JOIN booking_courts bc ON bc.booking_id = b.id
 		 WHERE b.user_id = $1 AND b.idempotency_key = $2
-		 GROUP BY b.id, bc.starts_at, bc.ends_at`, userID, key,
+		 GROUP BY b.id, bc.starts_at, bc.ends_at`, userID, key, now,
 	).Scan(&b.ID, &b.Status, &b.ClubID, &b.CourtIDs, &b.Start, &b.End)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Booking{}, fmt.Errorf("booking of user %d by key: %w", userID, ErrNotFound)
@@ -211,13 +246,14 @@ func scanUserBooking(row pgx.Row) (UserBooking, error) {
 	return b, nil
 }
 
-// ListUserBookings returns the user's confirmed bookings that end after now,
-// the nearest first, or ErrUnknownUser. No bookings: an empty non-nil list.
+// ListUserBookings returns the user's bookings that end after now, confirmed or
+// held and not overdue, the nearest first, or ErrUnknownUser. No bookings: an empty non-nil list.
 func (s *Store) ListUserBookings(ctx context.Context, userID int64, now time.Time) ([]UserBooking, error) {
 	// Bookings of a user are found by the index of bookings_user_key_unique:
 	// user_id is its first column.
 	rows, err := s.pool.Query(ctx, selectUserBooking+
-		`WHERE b.user_id = $1 AND b.status = 'confirmed' AND bc.ends_at > $2`+
+		`WHERE b.user_id = $1 AND bc.ends_at > $2
+		   AND (b.status = 'confirmed' OR b.status = 'held' AND b.held_until > $2)`+
 		groupUserBooking+`ORDER BY bc.starts_at, b.id`, userID, now)
 	if err != nil {
 		return nil, fmt.Errorf("list bookings of user %d: %w", userID, err)
@@ -258,7 +294,8 @@ func (s *Store) checkUser(ctx context.Context, userID int64) error {
 }
 
 // CancelBooking cancels the user's booking if it starts at startsFrom or later,
-// and returns it. Already cancelled: returned as it is, nothing changes. Errors:
+// and returns it. A hold is cancelled whenever it starts: nobody has paid yet.
+// Already cancelled or expired: returned as it is, nothing changes. Errors:
 // ErrTooLate; ErrUnknownUser; ErrNotFound if the user has no such booking
 // (somebody else's is not told apart from a missing one).
 func (s *Store) CancelBooking(ctx context.Context, userID, id int64, startsFrom time.Time) (UserBooking, error) {
@@ -267,8 +304,8 @@ func (s *Store) CancelBooking(ctx context.Context, userID, id int64, startsFrom 
 	// from the foreign key (ON UPDATE CASCADE) and are free at once.
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE bookings b SET status = 'cancelled', updated_at = now()
-		 WHERE b.id = $1 AND b.user_id = $2 AND b.status = 'confirmed'
-		   AND NOT EXISTS (SELECT 1 FROM booking_courts bc WHERE bc.booking_id = b.id AND bc.starts_at < $3)`,
+		 WHERE b.id = $1 AND b.user_id = $2 AND (b.status = 'held' OR b.status = 'confirmed'
+		   AND NOT EXISTS (SELECT 1 FROM booking_courts bc WHERE bc.booking_id = b.id AND bc.starts_at < $3))`,
 		id, userID, startsFrom)
 	if err != nil {
 		return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, err)
@@ -285,25 +322,28 @@ func (s *Store) CancelBooking(ctx context.Context, userID, id int64, startsFrom 
 	if err != nil {
 		return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, err)
 	}
-	// Nothing changed: cancelled before (fine) or too late.
-	if tag.RowsAffected() == 0 && b.Status != StatusCancelled {
+	// Nothing changed: it was over before (fine) or it is too late.
+	if tag.RowsAffected() == 0 && b.Status != StatusCancelled && b.Status != StatusExpired {
 		return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, ErrTooLate)
 	}
 	return b, nil
 }
 
-// ListBusy returns the booked time of the club's courts that overlaps during,
-// by court id, in time order. A court without bookings is not in the map.
-func (s *Store) ListBusy(ctx context.Context, clubID int64, during availability.Interval) (map[int64][]availability.Interval, error) {
-	// The time condition is written exactly as in booking_courts_no_overlap:
-	// only then does PostgreSQL use the index of that constraint.
+// ListBusy returns the time of the club's courts that is booked or held at the moment
+// now and overlaps during, by court id, in time order. A court without bookings is not in the map.
+func (s *Store) ListBusy(ctx context.Context, clubID int64, during availability.Interval, now time.Time) (map[int64][]availability.Interval, error) {
+	// The status list and the range are written exactly as in booking_courts_no_overlap:
+	// only then does PostgreSQL use the index of that constraint. An overdue hold may
+	// still have the status 'held', so its time is checked too.
 	rows, err := s.pool.Query(ctx,
 		`SELECT bc.court_id, bc.starts_at, bc.ends_at
 		 FROM courts c JOIN booking_courts bc ON bc.court_id = c.id
-		 WHERE c.club_id = $1 AND bc.status <> 'cancelled'
+			JOIN bookings b ON b.id = bc.booking_id
+		 WHERE c.club_id = $1 AND bc.status IN ('held', 'confirmed')
+		   AND (b.status = 'confirmed' OR b.held_until > $4)
 		   AND tstzrange(bc.starts_at, bc.ends_at) && tstzrange($2, $3)
 		 ORDER BY bc.starts_at`,
-		clubID, during.Start, during.End)
+		clubID, during.Start, during.End, now)
 	if err != nil {
 		return nil, fmt.Errorf("list busy time of club %d: %w", clubID, err)
 	}

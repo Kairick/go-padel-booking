@@ -526,3 +526,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. No `court_ids` at all and `"court_ids": []`: what is the difference for Go, which error does the client get? (where to look: the comment above `bookingRequest`, `readBooking`)
    - [owner] Without the field the error comes from the check of the JSON, with an empty list at the moment of booking.
    - [agent] The first is right. The second is also refused in `readBooking`, before any query: not sent is `nil`, "court_ids is required"; sent empty is a slice of length 0, "must have at least one court". Both are 400. `CreateBooking` has its own check (`ErrBadCourts`, 3-1), a second line of defence that a request over HTTP does not reach.
+
+## 2026-12-25 — Task 4-1a: hold a court for 15 minutes
+
+1. Anna held court 1 until 12:15 and did not pay. Nobody needed the court until 13:00. What is the status of her booking in the database at 13:00, and what does `GET /slots` show? (where to look: `ListBusy`, `internal/store/bookings.go:343`)
+   - [owner] `held`; it changes only when somebody tries to book. Not sure whether `GET /slots` changes the status, it should not; it shows this time as free.
+   - [agent] Right, also the doubtful part: `ListBusy` is only a `SELECT`, it compares `held_until` with the clock and writes nothing.
+2. The call of `expireHolds` is removed from `CreateBooking`. At 12:20 Boris sees court 1 free and books it. What does he get, and what refuses him? (where to look: the end of `migrations/000006_add_holds.up.sql`)
+   - [owner] The check of the booking's status: a booking in the status `held` cannot be taken.
+   - [agent] Right that the status decides, but no Go code checks it: the exclusion constraint `booking_courts_no_overlap` refuses the insert into `booking_courts`, because it counts `held` as taken and does not see the time. Boris gets 409, and so does everybody after him: the court looks free and cannot be booked.
+3. Boris asks for courts 1 and 3. Court 1 has Anna's overdue hold, court 3 is paid by Vera. What does Boris get, and what is the status of Anna's booking? (where to look: `internal/store/bookings.go:98`, the `defer` with `Rollback`)
+   - [owner] An error already when the courts are checked for being free; Anna's status does not change.
+   - [agent] The result is right, the way is not. Nothing checks beforehand whether the courts are free: the first `SELECT` only locks their rows. `expireHolds` does make Anna's booking `expired`, then the insert into `booking_courts` fails on court 3, and `Rollback` undoes everything, so Anna's booking is `held` again, still overdue.
