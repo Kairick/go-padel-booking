@@ -24,13 +24,16 @@ type Holds interface {
 // in its own goroutine. A pass that has begun is finished, a new one does not begin.
 // ticks is a parameter so that tests need no waiting.
 func Run(ctx context.Context, ticks <-chan time.Time, logger *slog.Logger, db Holds, now func() time.Time) {
-	// The condition is for the moment when both channels have a value: select takes
-	// one of them at random, and it could be the tick.
-	for ctx.Err() == nil {
+	for {
 		select { // waits for whichever comes first
 		case <-ticks:
+			// If both are ready, select takes one at random, so check for the stop again.
+			if ctx.Err() != nil {
+				return
+			}
 			expireHolds(logger, db, now)
 		case <-ctx.Done():
+			return
 		}
 	}
 }

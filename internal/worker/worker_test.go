@@ -19,9 +19,6 @@ type fakeHolds struct {
 var clock = time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 
 func (f *fakeHolds) ExpireOverdueHolds(ctx context.Context, now time.Time) (int64, error) {
-	if f.calls == len(f.passes) {
-		f.t.Fatal("a pass after the stop")
-	}
 	if dl, ok := ctx.Deadline(); !ok || time.Until(dl) > passTimeout {
 		f.t.Errorf("call %d: deadline %v, want at most %v from now", f.calls, dl, passTimeout)
 	}
@@ -37,8 +34,7 @@ func (f *fakeHolds) ExpireOverdueHolds(ctx context.Context, now time.Time) (int6
 }
 
 // One pass per tick; an error or a panic does not stop the next pass; an empty pass
-// leaves nothing in the log. A stop in the middle of a pass lets it finish and starts
-// no other, though the next tick is already there.
+// leaves nothing in the log. A stop in the middle of a pass lets it finish.
 func TestRun(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -49,8 +45,8 @@ func TestRun(t *testing.T) {
 		func() (int64, error) { stop(); return 3, nil },
 	}}
 	var logs bytes.Buffer
-	ticks := make(chan time.Time, 100)
-	for range cap(ticks) { // many: with one left over, a wrong choice of select may not show
+	ticks := make(chan time.Time, len(db.passes))
+	for range db.passes {
 		ticks <- time.Time{}
 	}
 	Run(ctx, ticks, slog.New(slog.NewTextHandler(&logs, nil)), db, func() time.Time { return clock })
@@ -66,6 +62,22 @@ func TestRun(t *testing.T) {
 	for i, w := range want {
 		if !strings.Contains(lines[i], w) || strings.Contains(lines[i], "level=ERROR") != (i < 2) {
 			t.Errorf("line %d: %s, want %q", i, lines[i], w)
+		}
+	}
+}
+
+// The stop and a tick are both there: no pass begins. Many rounds, because select
+// chooses at random and one round may be right by luck.
+func TestRunStopsBeforeTick(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	db := &fakeHolds{t: t, passes: []func() (int64, error){func() (int64, error) { return 0, nil }}}
+	for range 50 {
+		ticks := make(chan time.Time, 1)
+		ticks <- time.Time{}
+		Run(ctx, ticks, slog.New(slog.DiscardHandler), db, func() time.Time { return clock })
+		if db.calls != 0 {
+			t.Fatal("a pass began after the stop")
 		}
 	}
 }

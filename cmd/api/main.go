@@ -45,6 +45,9 @@ func main() {
 // Docker kills the process 10 seconds after SIGTERM, so it must be less than that.
 const stopTimeout = 8 * time.Second
 
+// closeTimeout is for closing the database pool after that: together still less than 10.
+const closeTimeout = time.Second
+
 // run works until Ctrl+C or SIGTERM (docker stop, Kubernetes), then stops cleanly.
 func run(cfg config.Config, logger *slog.Logger) error {
 	// These signals cancel ctx instead of killing the process at once.
@@ -57,7 +60,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+	defer closePool(pool.Close, logger, closeTimeout)
 	checkDatabase(pool, logger)
 
 	st := store.New(pool)
@@ -89,7 +92,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	err = serve(ctx, srv, ln, logger, stopTimeout)
 	stop()       // if the server failed by itself, the worker does not know yet
 	<-workerDone // its last pass is at most 5 seconds and runs while serve waits
-	return err   // then the deferred pool.Close: nobody needs the database any more
+	return err   // then the deferred closePool: nobody needs the database any more
 }
 
 // serve answers requests until ctx is cancelled, then takes no new ones and waits up
@@ -123,6 +126,22 @@ func openPool(databaseURL string) (*pgxpool.Pool, error) {
 		return nil, errors.New("database: DATABASE_URL is not a valid PostgreSQL URL (details hidden: they may contain the password)")
 	}
 	return pool, nil
+}
+
+// closePool waits for the pool to close, but not longer than timeout. If the database
+// hangs, pgx can wait for its connections up to 15 seconds, and Docker would kill the
+// process first. The end of the process closes the connections anyway.
+func closePool(closeFn func(), logger *slog.Logger, timeout time.Duration) {
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		closeFn()
+	}()
+	select {
+	case <-closed:
+	case <-time.After(timeout):
+		logger.Warn("database connections did not close in time", "timeout", timeout.String())
+	}
 }
 
 // checkDatabase logs whether the database answers at startup. Not fatal by

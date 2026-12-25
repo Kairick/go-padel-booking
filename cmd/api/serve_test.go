@@ -129,3 +129,20 @@ func TestServeReturnsServerError(t *testing.T) {
 		t.Error("got no error from a closed listener")
 	}
 }
+
+// closePool waits for the pool, but a pool that hangs does not hold the stop.
+func TestClosePool(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	closed := false
+	closePool(func() { time.Sleep(20 * time.Millisecond); closed = true }, logger, 5*time.Second)
+	if !closed {
+		t.Error("did not wait for the pool")
+	}
+	release, done := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	go func() {
+		defer close(done)
+		closePool(func() { <-release }, logger, 20*time.Millisecond)
+	}()
+	wait(t, done, "return though the pool hangs")
+}
