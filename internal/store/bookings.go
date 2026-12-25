@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 	"uuid"
 
@@ -13,7 +14,7 @@ import (
 	"github.com/Kairick/go-padel-booking/internal/availability"
 )
 
-// ErrTimeTaken means the court already has a booking that overlaps the time.
+// ErrTimeTaken means one of the courts already has a booking that overlaps the time.
 // The rule lives in the database: constraint booking_courts_no_overlap,
 // migrations/000002_create_bookings.up.sql.
 var ErrTimeTaken = errors.New("time is already taken")
@@ -26,6 +27,9 @@ var ErrUnknownUser = errors.New("unknown user")
 // the request is a repeat. BookingByKey returns that booking.
 var ErrKeyUsed = errors.New("idempotency key is already used")
 
+// ErrBadCourts means the list of courts is empty or names a court twice.
+var ErrBadCourts = errors.New("courts must be given, each of them once")
+
 // ErrTooLate means the booking starts too soon to be cancelled, or has started.
 var ErrTooLate = errors.New("too late to cancel")
 
@@ -35,22 +39,29 @@ const (
 	StatusCancelled = "cancelled"
 )
 
-// NewBooking is what CreateBooking needs: user UserID books one court of a club
-// for [Start, End). A struct, not six parameters: three ids in a row are easy to
+// NewBooking is what CreateBooking needs: user UserID books one or more
+// courts of a club for [Start, End). A struct, not six parameters: three ids in a row are easy to
 // swap, and the compiler would not notice (↔ keyword arguments).
 type NewBooking struct {
 	UserID     int64
 	Key        uuid.UUID // idempotency key: the same in a repeat of the same request
 	ClubID     int64
-	CourtID    int64
+	CourtIDs   []int64 // in any order
 	Start, End time.Time
 }
 
-// CreateBooking stores the booking and returns its id. Errors: ErrTimeTaken;
-// ErrKeyUsed; ErrUnknownUser; ErrNotFound if there is no such club or the club has no such
-// court. Opening hours are not checked here.
+// CreateBooking books all the courts or none and returns the booking's id. Errors:
+// ErrTimeTaken; ErrKeyUsed; ErrUnknownUser; ErrBadCourts; ErrNotFound if there is no
+// such club or the club does not have one of the courts. Opening hours are not checked here.
 func (s *Store) CreateBooking(ctx context.Context, req NewBooking) (int64, error) {
-	// A booking is two rows, so both are written in one transaction: all or nothing.
+	// Checked here because the database would accept a booking without courts.
+	courts := slices.Clone(req.CourtIDs) // the caller's slice stays as it is
+	slices.Sort(courts)                  // Compact drops only neighbours
+	if len(courts) == 0 || len(slices.Compact(courts)) != len(req.CourtIDs) {
+		return 0, fmt.Errorf("create booking: courts %v: %w", req.CourtIDs, ErrBadCourts)
+	}
+
+	// A booking is several rows, all written in one transaction: all or nothing.
 	tx, err := s.pool.Begin(ctx) // takes one connection from the pool
 	if err != nil {
 		return 0, fmt.Errorf("create booking: begin: %w", err)
@@ -64,19 +75,21 @@ func (s *Store) CreateBooking(ctx context.Context, req NewBooking) (int64, error
 	// All queries go through tx, not s.pool: the pool would run them on another
 	// connection, outside this transaction.
 
-	// Lock the court row until the end of the transaction: parallel bookings of
+	// Lock the court rows until the end of the transaction: parallel bookings of
 	// one court go one by one. Without it nothing is sold twice (the constraint
 	// holds), but they deadlock on the constraint and wait a second or more.
+	// ORDER BY: rows are locked one after another in this order. Everybody goes from
+	// the smallest id up, so two bookings never hold what the other one waits for.
+	// Any other code that locks several courts must use the same order.
 	// NO KEY: does not block inserts that only reference the court.
-	var locked int64
-	err = tx.QueryRow(ctx,
-		`SELECT id FROM courts WHERE id = $1 AND club_id = $2 FOR NO KEY UPDATE`, req.CourtID, req.ClubID,
-	).Scan(&locked)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, fmt.Errorf("create booking: club %d, court %d: %w", req.ClubID, req.CourtID, ErrNotFound)
-	}
+	tag, err := tx.Exec(ctx,
+		`SELECT id FROM courts WHERE id = ANY($1) AND club_id = $2 ORDER BY id FOR NO KEY UPDATE`,
+		req.CourtIDs, req.ClubID)
 	if err != nil {
-		return 0, fmt.Errorf("create booking: lock court %d: %w", req.CourtID, err)
+		return 0, fmt.Errorf("create booking: lock courts %v: %w", req.CourtIDs, err)
+	}
+	if tag.RowsAffected() != int64(len(req.CourtIDs)) { // for a SELECT: the number of rows found
+		return 0, fmt.Errorf("create booking: club %d, courts %v: %w", req.ClubID, req.CourtIDs, ErrNotFound)
 	}
 
 	// The key is stored by the same INSERT as the booking: there is no moment when
@@ -91,12 +104,14 @@ func (s *Store) CreateBooking(ctx context.Context, req NewBooking) (int64, error
 	if err != nil {
 		return 0, fmt.Errorf("create booking: club %d, user %d: %w", req.ClubID, req.UserID, bookingError(err))
 	}
+	// unnest turns the array into rows, one per court. The casts are needed: in a
+	// SELECT, unlike VALUES, PostgreSQL does not take the types from the table.
 	_, err = tx.Exec(ctx,
 		`INSERT INTO booking_courts (booking_id, court_id, club_id, status, starts_at, ends_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		id, req.CourtID, req.ClubID, status, req.Start, req.End)
+		 SELECT $1::bigint, unnest($2::bigint[]), $3::bigint, $4::text, $5::timestamptz, $6::timestamptz`,
+		id, req.CourtIDs, req.ClubID, status, req.Start, req.End)
 	if err != nil {
-		return 0, fmt.Errorf("create booking: club %d, court %d: %w", req.ClubID, req.CourtID, bookingError(err))
+		return 0, fmt.Errorf("create booking: club %d, courts %v: %w", req.ClubID, req.CourtIDs, bookingError(err))
 	}
 
 	if err := tx.Commit(ctx); err != nil {

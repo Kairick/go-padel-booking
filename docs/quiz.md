@@ -490,3 +490,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. Why `id` in `ORDER BY name, id`? (where to look: `internal/store/store.go:96`)
    - [owner] Probably to separate clubs with the same name.
    - [agent] Right: without `id` the order of equal names is not defined and may change from request to request.
+
+## 2026-12-25 — Task 3-1: several courts at once
+
+1. Anna asks for courts `[1, 2]`, Boris for `[2, 1]`, the same time. Anna locked court 1 first. What is Boris doing at this moment and what does he get in the end? (where to look: `internal/store/bookings.go:78-86`)
+   - [owner] His courts are sorted by id, and he gets nothing: `ErrNotFound`.
+   - [agent] Half right. The order by id is right: he starts with court 1 too and waits, holding nothing. The error is another one: the courts exist, so after Anna's commit he locks both, and his insert into `booking_courts` breaks `booking_courts_no_overlap` → `ErrTimeTaken` (409). `ErrNotFound` means the club has no such court. If Anna's transaction is rolled back, Boris books.
+2. Courts 2 and 3 are asked for, court 3 is busy. Which query returns the error, and what happens to the row already in `bookings`? (where to look: `defer` with `Rollback` in `CreateBooking`, lines 107-115)
+   - [owner] The insert returns an error, the row is undone by the rollback.
+   - [agent] Right. It is the second insert, into `booking_courts`; court 2 is not booked either.
+3. No `ORDER BY id`, the lock stays. Can a court be sold twice? What can break? (where to look: lines 78-84, the brief)
+   - [owner] A deadlock is possible, a double booking still is not.
+   - [agent] Right: the exclusion constraint guards against double booking, the order of locks only against deadlocks.

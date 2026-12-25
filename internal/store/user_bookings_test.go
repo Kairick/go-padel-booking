@@ -16,7 +16,7 @@ func TestListUserBookings(t *testing.T) {
 	anna, boris, vera := insertUser(t, "Anna"), insertUser(t, "Boris"), insertUser(t, "Vera")
 	book := func(user, club, court int64, from, to int) int64 {
 		t.Helper()
-		id, err := testStore.CreateBooking(ctx, NewBooking{user, uuid.New(), club, court, at(from, 0), at(to, 0)})
+		id, err := testStore.CreateBooking(ctx, NewBooking{user, uuid.New(), club, []int64{court}, at(from, 0), at(to, 0)})
 		if err != nil {
 			t.Fatal(err)
 		}

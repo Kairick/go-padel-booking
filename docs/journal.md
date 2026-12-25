@@ -599,3 +599,19 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Checks: 16 mutations, each fails a test. A run with `-count=3` found a bug in my own test (it also counted its clubs from the previous run), fixed. Real scenario: migration up, down, up; `curl /clubs` without places and with a full one; half a point refused by the database; `POST /clubs` → 405; `GET /slots` still answers. The test club is deleted. `make vet test lint` green.
 - [agent] Codex review of PR #53: no findings.
 - [agent → owner] A club with a bad time zone keeps failing the whole list with 500.
+
+## 2026-12-25 — Stage 3 plan and task 3-1 brief: several courts at once (issue #54)
+
+- [agent → owner] Plan of stage 3: 3-1 `CreateBooking` for several courts, all or none; 3-2 the list of courts in `POST` and in the answers; 3-3 "any N free courts"; 3-4 the nearest time when N courts are free. [owner] The plan is fine.
+- [agent] Brief: two bookings lock the same courts in a different order and wait for each other, a deadlock (↔ two `asyncio.Lock` taken in a different order). Options: A lock the courts always by ascending id; B lock the club row; C no lock, retry on `40P01`. Recommended A.
+- [owner] Chose A. Why: a reasonable way around the deadlock.
+
+## 2026-12-25 — Task 3-1: `CreateBooking` for several courts (issue #54)
+
+- [agent] `NewBooking.CourtIDs` instead of `CourtID`. One `SELECT … ORDER BY id FOR NO KEY UPDATE` locks all the courts, one `INSERT … SELECT unnest(…)` stores them. Fewer rows locked than asked for means the club does not have one of the courts.
+- [agent] Decision not in the brief: an empty list and a repeated court are refused with `ErrBadCourts`. The database would accept a booking without courts.
+- [agent] HTTP still books one court. For 3-2: `BookingByKey`, `GET /bookings` and cancelling still read a booking as one court.
+- [agent] Tests: two courts asked in both orders by 20 parallel requests; the property test now draws 1–3 of 4 courts in random order; refusals leave no rows; while the smallest court is held by somebody else, the next one stays unlocked.
+- [agent] Mutation check, 10 mutations. "No `ORDER BY`" survived at first: without statistics PostgreSQL reads the test table by the index, which happens to be in id order. The local DB reads it row by row, where nothing promises the order. → `ANALYZE` in the test; now each fails a test, this one 3 times out of 3.
+- [agent] Real scenario on the compose DB: Anna books courts 1 and 2, Boris is refused 3 and 2, court 3 stays free; 30 rounds of 20 parallel requests for two courts in both orders: 30 booked, 570 "time taken", no other errors, 0.35 s. `curl`: one court, its repeat and a conflict answer as before. Test rows deleted. `make vet test lint` green.
+- [agent] Codex review of PR #55, 1 finding, about a test, fixed: `TestCreateBookingLocksInOrder` took any session waiting for a lock for its own booking and could look at the second court too early. → it waits for the session blocked by its own transaction (`pg_blocking_pids`). Without `ORDER BY` and with `DESC` it still fails.
