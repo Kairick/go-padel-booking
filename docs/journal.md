@@ -516,3 +516,8 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
   2. `encoding/json` ignores the case of names even in strict mode: `court_id: 1` with `COURT_ID: 2` booked court 2. → `encoding/json/v2` (standard library): names are exact and a field given twice is an error.
   3. A good object followed by more than 4 KiB of spaces got "must be one JSON object". → "the body is too large"; `UnmarshalRead` of v2 reads the body to the end by itself, so the separate check of the tail is gone.
 - [agent] Mutation check of the new code, 7 mutations, each fails a test (one of them, a wrong user id, did not compile in the first round). Real scenario repeated: the three cases above, 201 and 409.
+
+## 2026-12-25 — Task 2-5b: names in the answer
+
+- [owner] Asked whether the client should get the names of the court and the club, not only ids. [agent] The court's name is already in `GET /slots`, which the client reads before booking; the club's name is nowhere, there is no list of clubs. A future "my bookings" will need names, because its client comes without `GET /slots`.
+- [agent → owner] `POST` keeps ids only; `GET /clubs` is a separate task after 2-7 (issue #46). [owner] It should also have the address and a point on the map.
