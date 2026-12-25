@@ -40,6 +40,10 @@ type fakeCatalog struct {
 	keyErr  error              // error of the look-up by key
 	raced   *store.Booking     // appears between the look-up and CreateBooking
 	keys    []string           // keys looked up, "user/key"
+
+	mine    []store.UserBooking // see my_bookings_test.go
+	mineErr error
+	mineNow time.Time
 }
 
 func (f *fakeCatalog) record(ctx context.Context, id int64) {
