@@ -59,16 +59,16 @@ func TestMyBookings(t *testing.T) {
 	start := time.Date(2026, 12, 19, 6, 0, 0, 0, time.UTC)
 	cat := &fakeCatalog{mine: []store.UserBooking{
 		{ID: 15, Status: "confirmed", ClubID: 2, ClubName: "Batumi Padel", Location: tbilisi,
-			CourtID: 7, CourtName: "Корт 1", Start: start, End: start.Add(2 * time.Hour)},
+			Courts: []store.Court{{ID: 7, Name: "Корт 1"}, {ID: 9, Name: "Корт 3"}}, Start: start, End: start.Add(2 * time.Hour)},
 		{ID: 9, Status: "confirmed", ClubID: 3, ClubName: "Praha Padel", Location: prague,
-			CourtID: 8, CourtName: "Kurt 2", Start: start.Add(4 * time.Hour), End: start.Add(5 * time.Hour)},
+			Courts: []store.Court{{ID: 8, Name: "Kurt 2"}}, Start: start.Add(4 * time.Hour), End: start.Add(5 * time.Hour)},
 	}}
 	before := time.Now()
 	rec, _ := getMyBookings(t, cat, "42")
 	after := time.Now()
 	want := `{"bookings":[` +
-		`{"id":15,"status":"confirmed","club":{"id":2,"name":"Batumi Padel","timezone":"Asia/Tbilisi"},"court":{"id":7,"name":"Корт 1"},"start":"2026-12-19T10:00:00+04:00","end":"2026-12-19T12:00:00+04:00"},` +
-		`{"id":9,"status":"confirmed","club":{"id":3,"name":"Praha Padel","timezone":"Europe/Prague"},"court":{"id":8,"name":"Kurt 2"},"start":"2026-12-19T11:00:00+01:00","end":"2026-12-19T12:00:00+01:00"}` +
+		`{"id":15,"status":"confirmed","club":{"id":2,"name":"Batumi Padel","timezone":"Asia/Tbilisi"},"courts":[{"id":7,"name":"Корт 1"},{"id":9,"name":"Корт 3"}],"start":"2026-12-19T10:00:00+04:00","end":"2026-12-19T12:00:00+04:00"},` +
+		`{"id":9,"status":"confirmed","club":{"id":3,"name":"Praha Padel","timezone":"Europe/Prague"},"courts":[{"id":8,"name":"Kurt 2"}],"start":"2026-12-19T11:00:00+01:00","end":"2026-12-19T12:00:00+01:00"}` +
 		"]}\n"
 	if rec.Code != http.StatusOK || rec.Body.String() != want {
 		t.Errorf("got %d %s\nwant 200 %s", rec.Code, rec.Body, want)
@@ -125,11 +125,11 @@ func TestCancelBooking(t *testing.T) {
 	}
 	start := time.Date(2026, 12, 19, 6, 0, 0, 0, time.UTC)
 	cat := &fakeCatalog{cancelled: store.UserBooking{ID: 15, Status: store.StatusCancelled, ClubID: 2, ClubName: "Batumi Padel",
-		Location: tbilisi, CourtID: 7, CourtName: "Корт 1", Start: start, End: start.Add(2 * time.Hour)}}
+		Location: tbilisi, Courts: []store.Court{{ID: 7, Name: "Корт 1"}, {ID: 9, Name: "Корт 3"}}, Start: start, End: start.Add(2 * time.Hour)}}
 	before := time.Now()
 	rec, _ := postCancel(cat, "15", "42")
 	after := time.Now()
-	want := `{"id":15,"status":"cancelled","club":{"id":2,"name":"Batumi Padel","timezone":"Asia/Tbilisi"},"court":{"id":7,"name":"Корт 1"},"start":"2026-12-19T10:00:00+04:00","end":"2026-12-19T12:00:00+04:00"}` + "\n"
+	want := `{"id":15,"status":"cancelled","club":{"id":2,"name":"Batumi Padel","timezone":"Asia/Tbilisi"},"courts":[{"id":7,"name":"Корт 1"},{"id":9,"name":"Корт 3"}],"start":"2026-12-19T10:00:00+04:00","end":"2026-12-19T12:00:00+04:00"}` + "\n"
 	if rec.Code != http.StatusOK || rec.Body.String() != want {
 		t.Errorf("got %d %s\nwant 200 %s", rec.Code, rec.Body, want)
 	}

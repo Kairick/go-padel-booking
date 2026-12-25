@@ -171,26 +171,38 @@ type UserBooking struct {
 	ClubID     int64
 	ClubName   string
 	Location   *time.Location // the club's zone
-	CourtID    int64
-	CourtName  string
-	Start, End time.Time // any zone; Location is for showing them
+	Courts     []Court        // by id, at least one
+	Start, End time.Time      // any zone; Location is for showing them
 }
 
 // selectUserBooking reads the columns in the order of scanUserBooking. JOINs, not
-// one more query per booking for the names (N+1).
-const selectUserBooking = `SELECT b.id, b.status, cl.id, cl.name, cl.timezone, c.id, c.name, bc.starts_at, bc.ends_at
+// one more query per booking for the names (N+1). They give a row per court;
+// groupUserBooking, which must follow the WHERE, makes it one row per booking, and
+// array_agg collects its courts. Both arrays have the same ORDER BY: the first name
+// belongs to the first id.
+const selectUserBooking = `SELECT b.id, b.status, cl.id, cl.name, cl.timezone,
+		array_agg(c.id ORDER BY c.id), array_agg(c.name ORDER BY c.id), bc.starts_at, bc.ends_at
 	FROM bookings b
 	JOIN booking_courts bc ON bc.booking_id = b.id
 	JOIN courts c ON c.id = bc.court_id
 	JOIN clubs cl ON cl.id = b.club_id `
 
+// The primary keys stand for all columns of bookings and clubs. All courts of a
+// booking have the same time (CreateBooking), so it does not split the group.
+const groupUserBooking = ` GROUP BY b.id, cl.id, bc.starts_at, bc.ends_at `
+
 // scanUserBooking reads one row of selectUserBooking.
 func scanUserBooking(row pgx.Row) (UserBooking, error) {
 	var b UserBooking
 	var tz string
-	err := row.Scan(&b.ID, &b.Status, &b.ClubID, &b.ClubName, &tz, &b.CourtID, &b.CourtName, &b.Start, &b.End)
+	var ids []int64
+	var names []string
+	err := row.Scan(&b.ID, &b.Status, &b.ClubID, &b.ClubName, &tz, &ids, &names, &b.Start, &b.End)
 	if err != nil {
 		return UserBooking{}, err
+	}
+	for i, id := range ids { // ↔ zip(ids, names); the lengths are equal, one group gave both
+		b.Courts = append(b.Courts, Court{ID: id, ClubID: b.ClubID, Name: names[i]})
 	}
 	if b.Location, err = loadLocation(tz); err != nil {
 		return UserBooking{}, fmt.Errorf("club %d: %w", b.ClubID, err)
@@ -204,8 +216,8 @@ func (s *Store) ListUserBookings(ctx context.Context, userID int64, now time.Tim
 	// Bookings of a user are found by the index of bookings_user_key_unique:
 	// user_id is its first column.
 	rows, err := s.pool.Query(ctx, selectUserBooking+
-		`WHERE b.user_id = $1 AND b.status = 'confirmed' AND bc.ends_at > $2
-		 ORDER BY bc.starts_at, b.id`, userID, now)
+		`WHERE b.user_id = $1 AND b.status = 'confirmed' AND bc.ends_at > $2`+
+		groupUserBooking+`ORDER BY bc.starts_at, b.id`, userID, now)
 	if err != nil {
 		return nil, fmt.Errorf("list bookings of user %d: %w", userID, err)
 	}
@@ -261,7 +273,8 @@ func (s *Store) CancelBooking(ctx context.Context, userID, id int64, startsFrom 
 		return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, err)
 	}
 
-	b, err := scanUserBooking(s.pool.QueryRow(ctx, selectUserBooking+`WHERE b.id = $1 AND b.user_id = $2`, id, userID))
+	b, err := scanUserBooking(s.pool.QueryRow(ctx, selectUserBooking+
+		`WHERE b.id = $1 AND b.user_id = $2`+groupUserBooking, id, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := s.checkUser(ctx, userID); err != nil {
 			return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, err)

@@ -3,25 +3,28 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 	"uuid"
 )
 
-// updatedAt also checks that the court has the same status as the booking.
+// updatedAt also checks that all courts have the same status as the booking.
 func updatedAt(t *testing.T, id int64, status string) time.Time {
 	t.Helper()
-	var got, court string
+	var got string
+	var same bool
 	var at time.Time
 	err := testStore.pool.QueryRow(context.Background(),
-		`SELECT b.status, bc.status, b.updated_at FROM bookings b JOIN booking_courts bc ON bc.booking_id = b.id WHERE b.id = $1`, id,
-	).Scan(&got, &court, &at)
+		`SELECT b.status, bool_and(bc.status = b.status), b.updated_at
+		 FROM bookings b JOIN booking_courts bc ON bc.booking_id = b.id WHERE b.id = $1 GROUP BY b.id`, id,
+	).Scan(&got, &same, &at)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != status || court != status {
-		t.Errorf("booking %d is %s, its court %s, want %s", id, got, court, status)
+	if got != status || !same {
+		t.Errorf("booking %d is %s (its courts too: %t), want %s", id, got, same, status)
 	}
 	return at
 }
@@ -29,10 +32,10 @@ func updatedAt(t *testing.T, id int64, status string) time.Time {
 func TestCancelBooking(t *testing.T) {
 	ctx := context.Background()
 	club := insertClub(t, "Cancel", "Asia/Tbilisi", "08:00", "22:00")
-	court := insertCourt(t, club, "Court 1")
+	court, second := insertCourt(t, club, "Court 1"), insertCourt(t, club, "Court 2")
 	anna, boris := insertUser(t, "Anna"), insertUser(t, "Boris")
 	key := uuid.New()
-	id, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{court}, at(12, 0), at(14, 0)})
+	id, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{court, second}, at(12, 0), at(14, 0)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +65,8 @@ func TestCancelBooking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.ID != id || b.Status != StatusCancelled || b.ClubName != "Cancel" || b.CourtName != "Court 1" ||
+	if b.ID != id || b.Status != StatusCancelled || b.ClubName != "Cancel" ||
+		!slices.Equal(b.Courts, []Court{{court, club, "Court 1"}, {second, club, "Court 2"}}) ||
 		b.Location.String() != "Asia/Tbilisi" || !b.Start.Equal(at(12, 0)) || !b.End.Equal(at(14, 0)) {
 		t.Errorf("got %+v", b)
 	}
@@ -82,8 +86,8 @@ func TestCancelBooking(t *testing.T) {
 	if made, err := testStore.BookingByKey(ctx, anna, key); err != nil || made.ID != id || made.Status != StatusCancelled {
 		t.Errorf("by key: got %+v, %v", made, err)
 	}
-	// The time is free for others.
-	if _, err := testStore.CreateBooking(ctx, NewBooking{boris, uuid.New(), club, []int64{court}, at(13, 0), at(15, 0)}); err != nil {
+	// The time is free for others, on both courts.
+	if _, err := testStore.CreateBooking(ctx, NewBooking{boris, uuid.New(), club, []int64{court, second}, at(13, 0), at(15, 0)}); err != nil {
 		t.Errorf("book the freed time: %v", err)
 	}
 }

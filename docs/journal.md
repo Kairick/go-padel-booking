@@ -615,3 +615,19 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Mutation check, 10 mutations. "No `ORDER BY`" survived at first: without statistics PostgreSQL reads the test table by the index, which happens to be in id order. The local DB reads it row by row, where nothing promises the order. → `ANALYZE` in the test; now each fails a test, this one 3 times out of 3.
 - [agent] Real scenario on the compose DB: Anna books courts 1 and 2, Boris is refused 3 and 2, court 3 stays free; 30 rounds of 20 parallel requests for two courts in both orders: 30 booked, 570 "time taken", no other errors, 0.35 s. `curl`: one court, its repeat and a conflict answer as before. Test rows deleted. `make vet test lint` green.
 - [agent] Codex review of PR #55, 1 finding, about a test, fixed: `TestCreateBookingLocksInOrder` took any session waiting for a lock for its own booking and could look at the second court too early. → it waits for the session blocked by its own transaction (`pg_blocking_pids`). Without `ORDER BY` and with `DESC` it still fails.
+
+## 2026-12-25 — Task 3-2a brief: all courts of a booking (issue #56)
+
+- [agent → owner] 3-2 split: 3-2a the answers of `GET /bookings` and cancel, 3-2b the list of courts in `POST`.
+- [agent] Brief: a JOIN gives a row per court, not per booking. Options: A put the rows together in Go (↔ `itertools.groupby`); B in SQL, `GROUP BY` + `array_agg`; C a second query for the courts. Recommended B.
+- [owner] Asked whether the client could put the rows together. [agent] It could, but every client would repeat it, one booking would look like two, and cancel returns one booking.
+- [owner] Chose B, group in the database. Why: less code.
+- [agent → owner] `court` is replaced by the list `courts`, also for one court; the API has no clients yet.
+
+## 2026-12-25 — Task 3-2a: `courts` in `GET /bookings` and cancel (issue #56)
+
+- [agent] `UserBooking.Courts` instead of `CourtID` and `CourtName`; both queries share `selectUserBooking` and the new `groupUserBooking`. Ids and names come as two arrays in one order, by court id.
+- [agent] Tests: a booking of two courts is one entry, with names whose order differs from the order of ids; cancelling returns and frees both courts.
+- [agent] Mutation check, 8 mutations, 7 fail a test. The one that survives: no `ORDER BY` in the array of names only. PostgreSQL sorts the rows for the first array and the second gets them sorted too; as far as I know this is not promised, so both keep their `ORDER BY`.
+- [agent] Real scenario with `curl` on the compose service (the second court added with SQL, `POST` takes one until 3-2b): one entry with two courts, only court 3 free in `GET /slots`; after the cancel all three are free and the list is empty. Test booking deleted. `make vet test lint` green.
+- [agent] Codex review of PR #57: no findings.

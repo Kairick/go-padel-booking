@@ -23,12 +23,12 @@ type myBookingsResponse struct {
 }
 
 type myBookingJSON struct {
-	ID     int64     `json:"id"`
-	Status string    `json:"status"`
-	Club   clubJSON  `json:"club"`
-	Court  courtJSON `json:"court"`
-	Start  time.Time `json:"start"` // in the club's zone
-	End    time.Time `json:"end"`
+	ID     int64       `json:"id"`
+	Status string      `json:"status"`
+	Club   clubJSON    `json:"club"`
+	Courts []courtJSON `json:"courts"` // a list also for one court
+	Start  time.Time   `json:"start"`  // in the club's zone
+	End    time.Time   `json:"end"`
 }
 
 type clubJSON struct {
@@ -72,11 +72,15 @@ func myBookings(logger *slog.Logger, db UserBookings, now func() time.Time) http
 }
 
 func toMyBooking(b store.UserBooking) myBookingJSON {
+	courts := make([]courtJSON, 0, len(b.Courts))
+	for _, c := range b.Courts {
+		courts = append(courts, courtJSON{ID: c.ID, Name: c.Name})
+	}
 	return myBookingJSON{
 		ID:     b.ID,
 		Status: b.Status,
 		Club:   clubJSON{ID: b.ClubID, Name: b.ClubName, Timezone: b.Location.String()},
-		Court:  courtJSON{ID: b.CourtID, Name: b.CourtName},
+		Courts: courts,
 		Start:  b.Start.In(b.Location),
 		End:    b.End.In(b.Location),
 	}

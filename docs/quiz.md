@@ -502,3 +502,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. No `ORDER BY id`, the lock stays. Can a court be sold twice? What can break? (where to look: lines 78-84, the brief)
    - [owner] A deadlock is possible, a double booking still is not.
    - [agent] Right: the exclusion constraint guards against double booking, the order of locks only against deadlocks.
+
+## 2026-12-25 — Task 3-2a: all courts of a booking
+
+1. Anna has one booking of courts 1 and 2. `c.id` is added to `GROUP BY`. What does she see in `GET /bookings`? (where to look: `internal/store/bookings.go:178-192`, the brief)
+   - [owner] Two bookings, because the grouping is by court.
+   - [agent] Right: two entries with the same booking id, one court in each.
+2. Court 1 is called "Court 1", court 2 is called "Court 0". The second `array_agg` has `ORDER BY c.name`. What is wrong in the answer? (where to look: `internal/store/bookings.go:184`, the loop at line 204)
+   - [owner] Ids and names are sorted by different things, and we pair them by index, so a name does not belong to its id.
+   - [agent] Right. There is no error, the answer is just wrong: court 1 is called "Court 0".
+3. `QueryRow` takes only the first row. What would cancelling a booking of two courts return with the old query, without grouping? Would both courts be free? (where to look: `CancelBooking`, the `UPDATE`, then the reading)
+   - [owner] Only one court of the two would be cancelled.
+   - [agent] Not right: both would be free, only the answer would show one. The `UPDATE` changes the booking as a whole and `ON UPDATE CASCADE` copies the status to all its courts; the reading comes after and changes nothing.
