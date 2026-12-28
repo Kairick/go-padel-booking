@@ -105,3 +105,44 @@ func TestCreatePageDeadline(t *testing.T) {
 		t.Errorf("got %v after %v", err, took)
 	}
 }
+
+func TestClosePage(t *testing.T) {
+	bodies := map[int]string{ // Stripe's answers to expire
+		200: `{"id":"cs_1","status":"expired"}`,
+		400: `{"error":{"type":"invalid_request_error","message":"only open sessions can be expired"}}`,
+		500: `{"error":{"type":"api_error","message":"broken"}}`,
+	}
+	tests := []struct {
+		name       string
+		code       int    // the answer to expire
+		status     string // of the page, if we ask
+		want       error
+		wantFailed bool
+	}{
+		{name: "open", code: 200},
+		{name: "closed before", code: 400, status: "expired"},
+		{name: "paid", code: 400, status: "complete", want: ErrPaid, wantFailed: true},
+		{name: "refused for another reason", code: 400, status: "open", wantFailed: true},
+		{name: "Stripe is down", code: 500, status: "expired", wantFailed: true}, // the status is not asked
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "POST /v1/checkout/sessions/cs_1/expire":
+					w.WriteHeader(tt.code)
+					_, _ = w.Write([]byte(bodies[tt.code]))
+				case "GET /v1/checkout/sessions/cs_1":
+					_, _ = w.Write([]byte(`{"id":"cs_1","status":"` + tt.status + `"}`))
+				default:
+					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			err := newStripe("sk_test_1", srv.URL).ClosePage(context.Background(), "cs_1")
+			if (err != nil) != tt.wantFailed || errors.Is(err, ErrPaid) != (tt.want != nil) {
+				t.Errorf("got %v, want %v, an error: %v", err, tt.want, tt.wantFailed)
+			}
+		})
+	}
+}

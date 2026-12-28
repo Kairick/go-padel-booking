@@ -65,9 +65,10 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	checkDatabase(pool, logger)
 
 	st := store.New(pool)
+	pay := newPayments(cfg.StripeKey, logger)
 	srv := &http.Server{
 		Addr:    ":" + strconv.Itoa(cfg.Port),
-		Handler: httpapi.NewRouter(logger, pool, st, newPayments(cfg.StripeKey, logger), time.Now),
+		Handler: httpapi.NewRouter(logger, pool, st, pay, time.Now),
 		// Without it a client can hold a connection open by sending headers slowly (Slowloris).
 		ReadHeaderTimeout: 5 * time.Second,
 		// The whole request, body included: without it a client that sends half of a
@@ -87,7 +88,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	workerDone := make(chan struct{})
 	go func() {
 		defer close(workerDone) // a closed channel is "ready" for everybody who waits for it
-		worker.Run(ctx, time.NewTicker(worker.Interval).C, logger, st, time.Now)
+		worker.Run(ctx, time.NewTicker(worker.Interval).C, logger, st, pay, time.Now)
 	}()
 
 	err = serve(ctx, srv, ln, logger, stopTimeout)
@@ -117,9 +118,15 @@ func serve(ctx context.Context, srv *http.Server, ln net.Listener, logger *slog.
 	return nil
 }
 
+// payments is what the parts of the service need from Stripe together.
+type payments interface {
+	httpapi.Payments
+	worker.Pages
+}
+
 // newPayments returns nil if there is no key. The type is the interface on purpose: a nil
-// *payment.Stripe put into it would not be equal to nil, and the check in httpapi would miss it.
-func newPayments(key string, logger *slog.Logger) httpapi.Payments {
+// *payment.Stripe put into it would not be equal to nil, and the checks for nil would miss it.
+func newPayments(key string, logger *slog.Logger) payments {
 	if key == "" {
 		logger.Warn("STRIPE_SECRET_KEY is not set, payments are off")
 		return nil

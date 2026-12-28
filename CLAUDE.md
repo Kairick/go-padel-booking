@@ -122,7 +122,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
   `docker compose exec db psql -U padel -d padel -c "UPDATE clubs SET price_per_hour = 40, currency = 'GEL'"`
 - Payment: Stripe Checkout through `stripe-go` v87, package `internal/payment`; `POST /bookings/{id}/payment` gives the link, the booking
   does not wait for Stripe. Never call Stripe inside a transaction; always with a deadline and an idempotency key. The page is
-  stored in `bookings` (`payment_page_id`, `payment_page_url`), no table of payments, owner's decision (journal 2026-12-28, 4-4)
+  stored in `bookings` (`payment_page_id`, `payment_page_url`), no table of payments, owner's decision;
+  the worker closes the pages of expired and cancelled bookings (`payment_page_closed_at`) (journal 2026-12-28, 4-4)
 - Cancelling: `POST /bookings/{id}/cancel`, a hold at any time, a confirmed booking up to 1 hour before the start (`availability.CancelBefore`), final (journal 2026-12-25, 2-7)
 - Several courts: `court_ids` in `POST`, all or none, no limit on their number (3-1, 3-2b). A person always chooses the courts:
   no "any N free courts" mode, owner's decision (journal 2026-12-25, stage 3 closed)

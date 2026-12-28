@@ -381,6 +381,40 @@ func (s *Store) SavePaymentPage(ctx context.Context, bookingID int64, page Payme
 	return nil
 }
 
+// LostPage is the payment page of a booking that is expired or cancelled.
+type LostPage struct {
+	BookingID int64
+	PageID    string
+}
+
+// PagesToClose returns at most limit pages of lost bookings that are not closed yet.
+// Holds that ended at heldAfter or before are left out: Stripe has closed their pages itself.
+func (s *Store) PagesToClose(ctx context.Context, heldAfter time.Time, limit int) ([]LostPage, error) {
+	// The conditions are written as in bookings_page_to_close_idx, or it is not used.
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, payment_page_id FROM bookings
+		 WHERE status IN ('expired', 'cancelled') AND payment_page_id IS NOT NULL AND payment_page_closed_at IS NULL
+		   AND held_until > $1
+		 ORDER BY held_until LIMIT $2`, heldAfter, limit)
+	if err != nil {
+		return nil, fmt.Errorf("pages to close: %w", err)
+	}
+	pages, err := pgx.CollectRows(rows, pgx.RowToStructByPos[LostPage])
+	if err != nil {
+		return nil, fmt.Errorf("pages to close: %w", err)
+	}
+	return pages, nil
+}
+
+// MarkPageClosed remembers that the page of the booking needs no closing any more.
+func (s *Store) MarkPageClosed(ctx context.Context, bookingID int64, now time.Time) error {
+	_, err := s.pool.Exec(ctx, `UPDATE bookings SET payment_page_closed_at = $2, updated_at = now() WHERE id = $1`, bookingID, now)
+	if err != nil {
+		return fmt.Errorf("mark the page of booking %d closed: %w", bookingID, err)
+	}
+	return nil
+}
+
 // CancelBooking cancels the user's booking if it starts at startsFrom or later,
 // and returns it. A hold is cancelled whenever it starts: nobody has paid yet.
 // Already cancelled or expired: returned as it is, nothing changes. Errors:

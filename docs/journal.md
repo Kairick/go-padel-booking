@@ -784,3 +784,10 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] The page is stored whatever the status is: the booking may be cancelled while Stripe is making the page, and the page must be closed all the same.
 - [agent] Checks: 9 mutations, each fails a test; the migration up, down, up; real Stripe in test mode: the club renamed → the same link (the finding of Codex in #73 is closed), the page forgotten by our database → the same link again, cancelled → 409. `make vet test lint` green.
 - [agent] Codex review of PR #76, two findings, both not fixed. (1) The client disconnects right after Stripe has answered, and the page is not stored: harmless, a link is given out only after it is stored, so nobody has this one. (2) The booking is cancelled at the very moment of the answer, and the client still gets the link: the same as a cancel a moment later, the page is stored and 4-4c closes it.
+
+## 2026-12-28 — Task 4-4c: the worker closes payment pages (issue #75)
+
+- [agent] After expiring the holds, each pass takes up to 10 pages of expired and cancelled bookings, closes them at Stripe and marks them (`payment_page_closed_at`, migration 000010, a partial index). Stripe first, the mark second: a stop in between only means closing once more.
+- [agent] Stripe fails → the page is not marked, the next pass tries again, the other pages are not held up. The end of trying: 31 minutes after the hold Stripe closes the page itself.
+- [agent] Already paid → an error in the log, "refund it", once. Who refunds and how: 4-6 and 4-7. For 4-5: confirming a booking must also mark its page closed, or a confirmed booking cancelled later would be reported here by mistake.
+- [agent] Checks: 14 mutations, one survived (payments switched off), the test is stronger now. Real Stripe: a cancelled and an expired booking → both pages `expired` in 12 seconds, the held one still `open`; a wrong key → an error in the log, the page stays `open`, the right key back → closed; a lost booking with the page the owner paid today → "refund it". `make vet test lint` green.
