@@ -611,3 +611,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. The call to Stripe is moved into the transaction of `CreateBooking`, Stripe thinks for 4 seconds. What happens to Boris, who books the same court for another time? (where to look: `internal/store/bookings.go`, "Lock the court rows")
    - [owner] The court is locked and nobody can book anything on it.
    - [agent] Right. More exactly: Boris is not refused at once, he waits for the lock, though his time is free. His own limit is 3 seconds (`bookingTimeout`), so he may get a 500. Other courts and the grid work as usual.
+
+## 2026-12-28 — Task 4-4b: the page is stored in the booking
+
+1. Stripe has made the page, the database does not answer. Why does Anna get an error and not the link we already have? (where to look: `internal/httpapi/payments.go:84-89`)
+   - [owner] We save to the database first and answer after that. If the database is down, the user gets a 500.
+   - [agent] Right about the order. The reason for it: a page whose id we did not store cannot be closed later, and Anna could pay for a court she no longer has.
+2. After this error Anna presses "Pay" again. Is there a second page at Stripe? (where to look: `SetIdempotencyKey`, `internal/payment/payment.go`)
+   - [owner] No, we find the same page.
+   - [agent] Right. It is Stripe that finds it, by the idempotency key: our database knows nothing about the page yet.
+3. `case b.PageURL != ""` is moved to the top of the `switch`. Anna got the link, cancelled the booking and pressed "Pay" again. What does she see, and why is it bad? (where to look: `internal/httpapi/payments.go:46-69`)
+   - [owner] The link is checked only after all the errors. This way we skip the cases where the booking is paid or cancelled and answer OK at once.
+   - [agent] Right: 200 with the link instead of 409. It is bad because she can pay for a cancelled booking, and the court may already be Boris's.

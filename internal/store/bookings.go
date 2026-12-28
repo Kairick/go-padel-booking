@@ -252,6 +252,13 @@ type UserBooking struct {
 	Start, End time.Time      // any zone; Location is for showing them
 	HeldUntil  *time.Time     // as in Booking
 	Price      *Money         // as in Booking
+	PageURL    string         // of the payment page; empty: nobody has asked to pay yet
+}
+
+// PaymentPage is the page at Stripe where a booking is paid.
+type PaymentPage struct {
+	ID  string // Stripe's id
+	URL string
 }
 
 // selectUserBooking reads the columns in the order of scanUserBooking. JOINs, not
@@ -261,7 +268,7 @@ type UserBooking struct {
 // belongs to the first id.
 const selectUserBooking = `SELECT b.id, b.status, cl.id, cl.name, cl.timezone,
 		array_agg(c.id ORDER BY c.id), array_agg(c.name ORDER BY c.id), bc.starts_at, bc.ends_at, b.held_until,
-		b.amount, b.currency
+		b.amount, b.currency, coalesce(b.payment_page_url, '')
 	FROM bookings b
 	JOIN booking_courts bc ON bc.booking_id = b.id
 	JOIN courts c ON c.id = bc.court_id
@@ -279,7 +286,7 @@ func scanUserBooking(row pgx.Row) (UserBooking, error) {
 	var names []string
 	var amount *int64
 	var currency *string
-	err := row.Scan(&b.ID, &b.Status, &b.ClubID, &b.ClubName, &tz, &ids, &names, &b.Start, &b.End, &b.HeldUntil, &amount, &currency)
+	err := row.Scan(&b.ID, &b.Status, &b.ClubID, &b.ClubName, &tz, &ids, &names, &b.Start, &b.End, &b.HeldUntil, &amount, &currency, &b.PageURL)
 	if err != nil {
 		return UserBooking{}, err
 	}
@@ -356,6 +363,22 @@ func (s *Store) GetUserBooking(ctx context.Context, userID, id int64) (UserBooki
 		return UserBooking{}, fmt.Errorf("booking %d: %w", id, err)
 	}
 	return b, nil
+}
+
+// SavePaymentPage stores the payment page in the booking, or returns ErrNotFound. The
+// status does not matter: if the booking was cancelled while Stripe was making the page,
+// we must still know the page to close it.
+func (s *Store) SavePaymentPage(ctx context.Context, bookingID int64, page PaymentPage) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE bookings SET payment_page_id = $2, payment_page_url = $3, updated_at = now() WHERE id = $1`,
+		bookingID, page.ID, page.URL)
+	if err != nil {
+		return fmt.Errorf("save payment page of booking %d: %w", bookingID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("save payment page of booking %d: %w", bookingID, ErrNotFound)
+	}
+	return nil
 }
 
 // CancelBooking cancels the user's booking if it starts at startsFrom or later,

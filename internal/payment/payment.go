@@ -29,6 +29,12 @@ type Order struct {
 	HeldUntil time.Time
 }
 
+// Page is a payment page at Stripe.
+type Page struct {
+	ID  string // Stripe's id, cs_...
+	URL string // what the customer opens
+}
+
 // Stripe creates payment pages (Checkout Sessions).
 type Stripe struct {
 	client *stripe.Client
@@ -48,12 +54,12 @@ func newStripe(key, url string) *Stripe {
 	})))}
 }
 
-// CreatePage returns the URL of the payment page for the order. For the same order it
+// CreatePage returns the payment page for the order. For the same order it
 // is the same page. The library itself would wait up to 80 seconds: ctx must have a deadline.
-func (s *Stripe) CreatePage(ctx context.Context, o Order) (string, error) {
+func (s *Stripe) CreatePage(ctx context.Context, o Order) (Page, error) {
 	units, ok := minorUnits[o.Currency]
 	if !ok {
-		return "", fmt.Errorf("payment page for booking %d: currency %q is not supported", o.BookingID, o.Currency)
+		return Page{}, fmt.Errorf("payment page for booking %d: currency %q is not supported", o.BookingID, o.Currency)
 	}
 	id := strconv.FormatInt(o.BookingID, 10)
 	params := &stripe.CheckoutSessionCreateParams{
@@ -82,7 +88,7 @@ func (s *Stripe) CreatePage(ctx context.Context, o Order) (string, error) {
 	params.SetIdempotencyKey("booking-" + id + "-" + strconv.FormatInt(o.HeldUntil.UnixMicro(), 10))
 	page, err := s.client.V1CheckoutSessions.Create(ctx, params)
 	if err != nil {
-		return "", fmt.Errorf("payment page for booking %d: %w", o.BookingID, err)
+		return Page{}, fmt.Errorf("payment page for booking %d: %w", o.BookingID, err)
 	}
-	return page.URL, nil
+	return Page{ID: page.ID, URL: page.URL}, nil
 }
