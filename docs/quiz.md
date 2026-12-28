@@ -623,3 +623,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. `case b.PageURL != ""` is moved to the top of the `switch`. Anna got the link, cancelled the booking and pressed "Pay" again. What does she see, and why is it bad? (where to look: `internal/httpapi/payments.go:46-69`)
    - [owner] The link is checked only after all the errors. This way we skip the cases where the booking is paid or cancelled and answer OK at once.
    - [agent] Right: 200 with the link instead of 409. It is bad because she can pay for a cancelled booking, and the court may already be Boris's.
+
+## 2026-12-28 — Task 4-4c: the worker closes payment pages
+
+1. The worker has closed the page at Stripe, and the service crashed before the mark in the database. What happens after the restart? (where to look: `internal/worker/worker.go:94-105`, `internal/payment/payment.go:105`)
+   - [owner] It takes the page again, tries to close it, gets an error from Stripe and understands from it that the page can be marked closed.
+   - [agent] Right. More exactly: the error alone is not enough, a paid page gives the same one. So we ask Stripe for the status: `expired` → mark it, `complete` → `ErrPaid`.
+2. And in the other order: the mark first, then Stripe, a crash in between? (where to look: the same lines)
+   - [owner] The payment would hang at Stripe, and in the database it would be cancelled.
+   - [agent] Right: the page is open, and the worker never takes it again, because it is marked. Anna can pay until Stripe closes the page itself.
+3. The first of three pages is not closed, Stripe returned an error. What happens to the other two, and what changes with `return` instead of `continue`? (where to look: `internal/worker/worker.go:101`)
+   - [owner] They are tried too. With `return` only one is closed and that is all, the code does not go on.
+   - [agent] Right about `continue`. With `return` not one but none is closed: the first has failed, the others are not reached. And the next pass begins with the same page, so they wait as long as it fails.

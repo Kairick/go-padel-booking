@@ -4,6 +4,7 @@ package payment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -19,6 +20,13 @@ var minorUnits = map[string]int64{"GEL": 100, "EUR": 100, "USD": 100}
 
 // returnURL is where Stripe sends the customer after the payment. We have no site yet.
 const returnURL = "https://example.com/"
+
+// PageAfterHold is how long after the end of the hold Stripe closes the page by itself.
+// Stripe allows 30 minutes from now at least, more than our hold.
+const PageAfterHold = 31 * time.Minute
+
+// ErrPaid means the page cannot be closed: the customer has already paid on it.
+var ErrPaid = errors.New("the page is already paid")
 
 // Order is what the customer pays for: one held booking.
 type Order struct {
@@ -79,9 +87,8 @@ func (s *Stripe) CreatePage(ctx context.Context, o Order) (Page, error) {
 		}},
 		ClientReferenceID: stripe.String(id), // to find the booking when the payment comes
 		SuccessURL:        stripe.String(returnURL),
-		// Stripe allows 30 minutes from now at least, more than our hold. Counted from
-		// the hold, not from now: a repeat must send exactly the same request.
-		ExpiresAt: stripe.Int64(o.HeldUntil.Add(31 * time.Minute).Unix()),
+		// Counted from the hold, not from now: a repeat must send exactly the same request.
+		ExpiresAt: stripe.Int64(o.HeldUntil.Add(PageAfterHold).Unix()),
 	}
 	// Stripe answers a known key with the page it has already made. The time is in the
 	// key because ids start from 1 again in a new local database, and Stripe remembers.
@@ -91,4 +98,26 @@ func (s *Stripe) CreatePage(ctx context.Context, o Order) (Page, error) {
 		return Page{}, fmt.Errorf("payment page for booking %d: %w", o.BookingID, err)
 	}
 	return Page{ID: page.ID, URL: page.URL}, nil
+}
+
+// ClosePage makes the page useless: nobody can pay on it any more. Already closed is
+// fine too. ErrPaid: too late. As in CreatePage, ctx must have a deadline.
+func (s *Stripe) ClosePage(ctx context.Context, id string) error {
+	_, err := s.client.V1CheckoutSessions.Expire(ctx, id, nil)
+	if err == nil {
+		return nil
+	}
+	// Stripe closes only open pages. It has refused: look what the page is now.
+	if e, ok := errors.AsType[*stripe.Error](err); ok && e.Type == stripe.ErrorTypeInvalidRequest {
+		page, getErr := s.client.V1CheckoutSessions.Retrieve(ctx, id, nil)
+		switch {
+		case getErr != nil:
+			err = getErr
+		case page.Status == stripe.CheckoutSessionStatusExpired:
+			return nil
+		case page.Status == stripe.CheckoutSessionStatusComplete:
+			err = ErrPaid
+		}
+	}
+	return fmt.Errorf("close payment page %s: %w", id, err)
 }

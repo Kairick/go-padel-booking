@@ -5,12 +5,19 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Kairick/go-padel-booking/internal/payment"
+	"github.com/Kairick/go-padel-booking/internal/store"
 )
 
 type fakeHolds struct {
+	lost   []store.LostPage // what PagesToClose returns
+	marked []int64
+
 	passes []func() (int64, error) // what each call does, in turn
 	calls  int
 	t      *testing.T
@@ -38,7 +45,8 @@ func (f *fakeHolds) ExpireOverdueHolds(ctx context.Context, now time.Time) (int6
 func TestRun(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	db := &fakeHolds{t: t, passes: []func() (int64, error){
+	// Payments are off (pages is nil below): this page is left alone.
+	db := &fakeHolds{t: t, lost: []store.LostPage{{BookingID: 1, PageID: "cs_1"}}, passes: []func() (int64, error){
 		func() (int64, error) { return 0, errors.New("database is down") },
 		func() (int64, error) { panic("a bug") },
 		func() (int64, error) { return 0, nil },
@@ -49,7 +57,7 @@ func TestRun(t *testing.T) {
 	for range db.passes {
 		ticks <- time.Time{}
 	}
-	Run(ctx, ticks, slog.New(slog.NewTextHandler(&logs, nil)), db, func() time.Time { return clock })
+	Run(ctx, ticks, slog.New(slog.NewTextHandler(&logs, nil)), db, nil, func() time.Time { return clock })
 
 	if db.calls != len(db.passes) {
 		t.Errorf("%d passes, want %d", db.calls, len(db.passes))
@@ -75,9 +83,65 @@ func TestRunStopsBeforeTick(t *testing.T) {
 	for range 50 {
 		ticks := make(chan time.Time, 1)
 		ticks <- time.Time{}
-		Run(ctx, ticks, slog.New(slog.DiscardHandler), db, func() time.Time { return clock })
+		Run(ctx, ticks, slog.New(slog.DiscardHandler), db, nil, func() time.Time { return clock })
 		if db.calls != 0 {
 			t.Fatal("a pass began after the stop")
+		}
+	}
+}
+
+func (f *fakeHolds) PagesToClose(_ context.Context, heldAfter time.Time, limit int) ([]store.LostPage, error) {
+	if want := clock.Add(-31 * time.Minute); !heldAfter.Equal(want) || limit != pagesPerPass {
+		f.t.Errorf("asked for %d pages held after %v, want %d after %v", limit, heldAfter, pagesPerPass, want)
+	}
+	return f.lost, nil
+}
+
+func (f *fakeHolds) MarkPageClosed(_ context.Context, bookingID int64, now time.Time) error {
+	if !now.Equal(clock) {
+		f.t.Errorf("marked at %v, want %v", now, clock)
+	}
+	f.marked = append(f.marked, bookingID)
+	return nil
+}
+
+type fakePages struct {
+	t      *testing.T
+	errs   map[string]error
+	closed []string
+}
+
+func (f *fakePages) ClosePage(ctx context.Context, id string) error {
+	if _, ok := ctx.Deadline(); !ok {
+		f.t.Error("Stripe is called without a deadline")
+	}
+	f.closed = append(f.closed, id)
+	return f.errs[id]
+}
+
+// A page that Stripe failed to close is not marked and does not stop the others. A
+// paid one is marked, or it would be reported every 10 seconds, but loudly.
+func TestClosePages(t *testing.T) {
+	db := &fakeHolds{t: t, passes: []func() (int64, error){func() (int64, error) { return 0, nil }},
+		lost: []store.LostPage{{BookingID: 1, PageID: "cs_down"}, {BookingID: 2, PageID: "cs_paid"}, {BookingID: 3, PageID: "cs_open"}}}
+	pages := &fakePages{t: t, errs: map[string]error{"cs_down": errors.New("stripe is down"), "cs_paid": payment.ErrPaid}}
+	var logs bytes.Buffer
+	pass(slog.New(slog.NewTextHandler(&logs, nil)), db, pages, clock)
+
+	if want := []string{"cs_down", "cs_paid", "cs_open"}; !slices.Equal(pages.closed, want) {
+		t.Errorf("closed %q, want %q", pages.closed, want)
+	}
+	if !slices.Equal(db.marked, []int64{2, 3}) {
+		t.Errorf("marked %v, want 2 and 3", db.marked)
+	}
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	want := []string{"stripe is down", "refund it", "payment page closed"}
+	if len(lines) != len(want) {
+		t.Fatalf("%d lines in the log, want %d:\n%s", len(lines), len(want), logs.String())
+	}
+	for i, w := range want {
+		if !strings.Contains(lines[i], w) || strings.Contains(lines[i], "level=ERROR") != (i < 2) {
+			t.Errorf("line %d: %s, want %q", i, lines[i], w)
 		}
 	}
 }
