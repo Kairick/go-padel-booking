@@ -806,3 +806,5 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] An empty secret is refused explicitly: anybody can sign with it. The API version of the event is not checked: it is set in the Stripe account, and we read only a few basic fields.
 - [agent] Until 4-7 a paid booking can be cancelled, but the money is not returned.
 - [agent] 14 mutations, each fails a test. `make vet test lint` green.
+- [owner] Paid on the real Stripe page in test mode. [agent] The event came through the Stripe CLI, the booking became `confirmed` in the same second. The same event again: 200, nothing changed. The database stopped: 500; started, the event again: 200. The booking marked expired by hand: 200 and "refund it" in the log. No signature or a forged one: 400.
+- [agent] Codex review of PR #79, one finding, not fixed: confirmed, then cancelled, then the event comes again → "refund it" in the log. Until 4-7 this is even true, the money is not returned on cancelling. In 4-7 the booking gets a mark of the payment and of the refund, and the repeat must look at it.
