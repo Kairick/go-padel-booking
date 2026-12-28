@@ -16,9 +16,10 @@ import (
 // less than stopTimeout (cmd/api): a stop waits for the requests in flight.
 const paymentTimeout = 5 * time.Second
 
-// Payments creates the page where an order is paid.
+// Payments creates the page where an order is paid, and reads what Stripe tells about it.
 type Payments interface {
 	CreatePage(ctx context.Context, o payment.Order) (payment.Page, error)
+	ReadEvent(payload []byte, signature string) (paid payment.Paid, ok bool, err error)
 }
 
 // PaidBookings is what payBooking needs from the database.

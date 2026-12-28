@@ -792,3 +792,19 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Already paid → an error in the log, "refund it", once. Who refunds and how: 4-6 and 4-7. For 4-5: confirming a booking must also mark its page closed, or a confirmed booking cancelled later would be reported here by mistake.
 - [agent] Checks: 14 mutations, one survived (payments switched off), the test is stronger now. Real Stripe: a cancelled and an expired booking → both pages `expired` in 12 seconds, the held one still `open`; a wrong key → an error in the log, the page stays `open`, the right key back → closed; a lost booking with the page the owner paid today → "refund it". `make vet test lint` green.
 - [agent] Codex review of PR #77, two findings, both not fixed. (1) Ten or more pages that always fail (the key of another account) take all the places of a pass, and the newer ones wait up to 31 minutes, until the old ones drop out: only after a change of the account. (2) The service is down for more than half an hour, and a payment for a lost booking is never reported: such payments will come through the webhook (4-5), Stripe repeats it; to be checked in 4-6.
+
+## 2026-12-28 — Task 4-5 brief: webhook
+
+- [agent] Stripe tells us about a payment with a signed `POST`; the browser of the customer cannot be trusted with it. Options, when to handle the event: A in the request, B save it, the worker handles it later. Repeats: A by the status of the booking, B a table of events. Recommended A in both.
+- [owner] Chose A in both. Why: simpler and faster.
+
+## 2026-12-28 — Task 4-5: webhook (issue #78)
+
+- [agent] `POST /stripe/webhook`: the signature is checked, `checkout.session.completed` makes a `held` booking `confirmed`. The booking is found by its id and the id of the page together: ids start again in a new local database, pages do not.
+- [agent] The answers are for Stripe: 200 done, 500 only if the database is down (a repeat will help), 400 not signed. A payment for a lost or unknown booking → 200 and "refund it" in the log: repeats would not help (4-6).
+- [agent] A hold that is overdue but not removed yet is confirmed: nobody has its courts.
+- [agent] An empty secret is refused explicitly: anybody can sign with it. The API version of the event is not checked: it is set in the Stripe account, and we read only a few basic fields.
+- [agent] Until 4-7 a paid booking can be cancelled, but the money is not returned.
+- [agent] 14 mutations, each fails a test. `make vet test lint` green.
+- [owner] Paid on the real Stripe page in test mode. [agent] The event came through the Stripe CLI, the booking became `confirmed` in the same second. The same event again: 200, nothing changed. The database stopped: 500; started, the event again: 200. The booking marked expired by hand: 200 and "refund it" in the log. No signature or a forged one: 400.
+- [agent] Codex review of PR #79, one finding, not fixed: confirmed, then cancelled, then the event comes again → "refund it" in the log. Until 4-7 this is even true, the money is not returned on cancelling. In 4-7 the booking gets a mark of the payment and of the refund, and the repeat must look at it.

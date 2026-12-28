@@ -43,16 +43,22 @@ type Page struct {
 	URL string // what the customer opens
 }
 
-// Stripe creates payment pages (Checkout Sessions).
+// Stripe creates payment pages (Checkout Sessions) and reads Stripe's messages about them.
 type Stripe struct {
-	client *stripe.Client
+	client        *stripe.Client
+	webhookSecret string
 }
 
 // New returns a Stripe that uses this secret key. It does not call Stripe yet.
-func New(key string) *Stripe { return newStripe(key, stripe.APIURL) }
+// webhookSecret may be empty: then ReadEvent accepts nothing.
+func New(key, webhookSecret string) *Stripe {
+	s := newStripe(key, stripe.APIURL)
+	s.webhookSecret = webhookSecret
+	return s
+}
 
 func newStripe(key, url string) *Stripe {
-	return &Stripe{stripe.NewClient(key, stripe.WithBackends(stripe.NewBackendsWithConfig(&stripe.BackendConfig{
+	return &Stripe{client: stripe.NewClient(key, stripe.WithBackends(stripe.NewBackendsWithConfig(&stripe.BackendConfig{
 		URL: stripe.String(url),
 		// One, not two: the customer waits. A repeat is safe, see the key in CreatePage.
 		MaxNetworkRetries: stripe.Int64(1),

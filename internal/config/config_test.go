@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-var vars = []string{"PORT", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL", "STRIPE_SECRET_KEY"}
+var vars = []string{"PORT", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"}
 
 const dbURL = "postgres://u:p@localhost:5432/db"
 
@@ -37,6 +37,9 @@ func TestLoad(t *testing.T) {
 			want: Config{Port: 8080, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL, StripeKey: "sk_test_1"}},
 		{name: "stripe key empty", env: map[string]string{"STRIPE_SECRET_KEY": ""},
 			want: Config{Port: 8080, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL}},
+		{name: "webhook secret", env: map[string]string{"STRIPE_WEBHOOK_SECRET": "whsec_1"},
+			want: Config{Port: 8080, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL, StripeWebhookSecret: "whsec_1"}},
+		{name: "not a webhook secret", env: map[string]string{"STRIPE_WEBHOOK_SECRET": "sk_live_secret"}, wantErr: "STRIPE_WEBHOOK_SECRET"},
 		{name: "stripe live key", env: map[string]string{"STRIPE_SECRET_KEY": "sk_live_secret"}, wantErr: "STRIPE_SECRET_KEY"},
 		{name: "database url missing", env: map[string]string{"DATABASE_URL": ""}, wantErr: "DATABASE_URL"},
 		{name: "database url only whitespace", env: map[string]string{"DATABASE_URL": " \t "}, wantErr: "DATABASE_URL"},

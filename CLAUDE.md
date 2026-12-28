@@ -89,7 +89,9 @@ keep the two in sync when changing either. CI also builds the Docker image (`doc
 Env vars (`internal/config`): `PORT` (8080), `LOG_LEVEL` (info: debug/info/warn/error),
 `LOG_FORMAT` (text: text/json), `DATABASE_URL` (required, no default; holds a password, never log it),
 `STRIPE_SECRET_KEY` (optional, a secret, never log it; only `sk_test_`/`rk_test_`; without it payments answer 503). For `make up` it is
-read from `.env` in the root of the repo (gitignored).
+read from `.env` in the root of the repo (gitignored), and so is `STRIPE_WEBHOOK_SECRET` (optional, a secret, `whsec_...`; without it paid
+bookings are not confirmed). Locally Stripe reaches us only through the CLI (`brew install stripe-cli`):
+`stripe listen --forward-to localhost:8080/stripe/webhook`, its secret: `stripe listen --print-secret`.
 Invalid or missing value → error and exit code 1.
 Stop (Ctrl+C, SIGTERM): requests in flight get up to 8 seconds (`stopTimeout`), exit code 0, or 1 if some were cut off; a second
 signal kills at once (journal 2026-12-25, 4-2b). In fish: `env PORT=9090 make run`.
@@ -124,6 +126,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
   does not wait for Stripe. Never call Stripe inside a transaction; always with a deadline and an idempotency key. The page is
   stored in `bookings` (`payment_page_id`, `payment_page_url`), no table of payments, owner's decision;
   the worker closes the pages of expired and cancelled bookings (`payment_page_closed_at`) (journal 2026-12-28, 4-4)
+- That a booking is paid we learn only from Stripe: `POST /stripe/webhook`, signed; `held` → `confirmed` in the request itself, a repeated event
+  is recognised by the status, no table of events, owner's decision (journal 2026-12-28, 4-5)
 - Cancelling: `POST /bookings/{id}/cancel`, a hold at any time, a confirmed booking up to 1 hour before the start (`availability.CancelBefore`), final (journal 2026-12-25, 2-7)
 - Several courts: `court_ids` in `POST`, all or none, no limit on their number (3-1, 3-2b). A person always chooses the courts:
   no "any N free courts" mode, owner's decision (journal 2026-12-25, stage 3 closed)

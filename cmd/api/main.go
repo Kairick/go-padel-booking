@@ -65,7 +65,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	checkDatabase(pool, logger)
 
 	st := store.New(pool)
-	pay := newPayments(cfg.StripeKey, logger)
+	pay := newPayments(cfg.StripeKey, cfg.StripeWebhookSecret, logger)
 	srv := &http.Server{
 		Addr:    ":" + strconv.Itoa(cfg.Port),
 		Handler: httpapi.NewRouter(logger, pool, st, pay, time.Now),
@@ -126,12 +126,15 @@ type payments interface {
 
 // newPayments returns nil if there is no key. The type is the interface on purpose: a nil
 // *payment.Stripe put into it would not be equal to nil, and the checks for nil would miss it.
-func newPayments(key string, logger *slog.Logger) payments {
+func newPayments(key, webhookSecret string, logger *slog.Logger) payments {
 	if key == "" {
 		logger.Warn("STRIPE_SECRET_KEY is not set, payments are off")
 		return nil
 	}
-	return payment.New(key)
+	if webhookSecret == "" {
+		logger.Warn("STRIPE_WEBHOOK_SECRET is not set, paid bookings will not be confirmed")
+	}
+	return payment.New(key, webhookSecret)
 }
 
 // openPool creates the one pool for the whole process, shared by all requests.

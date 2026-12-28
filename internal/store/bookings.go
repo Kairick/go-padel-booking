@@ -33,6 +33,9 @@ var ErrBadCourts = errors.New("courts must be given, each of them once")
 // ErrNoPrice means the club has not set its price, so it takes no bookings yet.
 var ErrNoPrice = errors.New("the club has no price")
 
+// ErrLost means the booking is paid, but it was expired or cancelled before that.
+var ErrLost = errors.New("the booking is lost")
+
 // ErrTooLate means the booking starts too soon to be cancelled, or has started.
 var ErrTooLate = errors.New("too late to cancel")
 
@@ -411,6 +414,34 @@ func (s *Store) MarkPageClosed(ctx context.Context, bookingID int64, now time.Ti
 	_, err := s.pool.Exec(ctx, `UPDATE bookings SET payment_page_closed_at = $2, updated_at = now() WHERE id = $1`, bookingID, now)
 	if err != nil {
 		return fmt.Errorf("mark the page of booking %d closed: %w", bookingID, err)
+	}
+	return nil
+}
+
+// ConfirmBooking confirms the held booking that was paid on this page. Confirmed
+// before: nothing changes, Stripe may send one message twice. Errors: ErrLost;
+// ErrNotFound if there is no such booking with this page.
+func (s *Store) ConfirmBooking(ctx context.Context, id int64, pageID string, now time.Time) error {
+	// A hold that is overdue but still held is confirmed too: its courts are not given to
+	// anybody yet. The page is paid, so the worker has nothing to close.
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE bookings SET status = 'confirmed', payment_page_closed_at = $3, updated_at = now()
+		 WHERE id = $1 AND payment_page_id = $2 AND status = 'held'`, id, pageID, now)
+	if err != nil {
+		return fmt.Errorf("confirm booking %d: %w", id, err)
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	var status string // nothing changed: why?
+	err = s.pool.QueryRow(ctx, `SELECT status FROM bookings WHERE id = $1 AND payment_page_id = $2`, id, pageID).Scan(&status)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return fmt.Errorf("confirm booking %d, page %s: %w", id, pageID, ErrNotFound)
+	case err != nil:
+		return fmt.Errorf("confirm booking %d: %w", id, err)
+	case status != StatusConfirmed:
+		return fmt.Errorf("confirm booking %d, %s: %w", id, status, ErrLost)
 	}
 	return nil
 }

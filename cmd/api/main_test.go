@@ -32,10 +32,10 @@ func TestOpenPoolHidesPassword(t *testing.T) {
 // Without a key the router must see a plain nil and answer 503, not call a nil *Stripe.
 func TestNewPayments(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
-	if p := newPayments("", logger); p != nil {
+	if p := newPayments("", "", logger); p != nil {
 		t.Errorf("no key: got %T, want nil", p)
 	}
-	if p := newPayments("sk_test_1", logger); p == nil {
+	if p := newPayments("sk_test_1", "", logger); p == nil {
 		t.Error("with a key: got nil")
 	}
 }
