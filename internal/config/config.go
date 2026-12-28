@@ -20,6 +20,9 @@ type Config struct {
 	// StripeKey is STRIPE_SECRET_KEY, optional: without it the service works but takes
 	// no payments. A secret: never log it.
 	StripeKey string
+	// StripeWebhookSecret is STRIPE_WEBHOOK_SECRET, optional: Stripe signs its messages to us
+	// with it. Without it they are not accepted. A secret: never log it.
+	StripeWebhookSecret string
 }
 
 // Load reads the settings from the environment, using defaults for unset variables.
@@ -81,6 +84,10 @@ func Load() (Config, error) {
 	cfg.StripeKey = os.Getenv("STRIPE_SECRET_KEY")
 	if k := cfg.StripeKey; k != "" && !strings.HasPrefix(k, "sk_test_") && !strings.HasPrefix(k, "rk_test_") {
 		return Config{}, fmt.Errorf("STRIPE_SECRET_KEY: not a test key, it must start with sk_test_ or rk_test_")
+	}
+	cfg.StripeWebhookSecret = os.Getenv("STRIPE_WEBHOOK_SECRET")
+	if s := cfg.StripeWebhookSecret; s != "" && !strings.HasPrefix(s, "whsec_") {
+		return Config{}, fmt.Errorf("STRIPE_WEBHOOK_SECRET: not a webhook secret, it must start with whsec_")
 	}
 
 	return cfg, nil

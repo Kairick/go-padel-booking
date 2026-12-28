@@ -32,6 +32,9 @@ func (f *fakeCatalog) SavePaymentPage(ctx context.Context, bookingID int64, page
 type fakePayments struct {
 	err      error
 	orders   []payment.Order
+	event    string // what ReadEvent was given; see webhook_test.go
+	ignore   bool
+	eventErr error
 	deadline time.Time
 }
 

@@ -15,6 +15,7 @@ type Storage interface {
 	Bookings
 	UserBookings
 	PaidBookings
+	Confirmer
 }
 
 // NewRouter returns the service's HTTP handler with all routes registered.
@@ -34,6 +35,7 @@ func NewRouter(logger *slog.Logger, db Pinger, data Storage, pay Payments, now f
 	mux.HandleFunc("GET /bookings", myBookings(logger, data, now))
 	mux.HandleFunc("POST /bookings/{id}/cancel", cancelBooking(logger, data, now))
 	mux.HandleFunc("POST /bookings/{id}/payment", payBooking(logger, data, pay, now))
+	mux.HandleFunc("POST /stripe/webhook", stripeWebhook(logger, data, pay, now))
 	// Outer to inner: log every request, turn panics into 500, route.
 	return logRequests(logger, recoverPanics(logger, mux))
 }

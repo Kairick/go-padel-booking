@@ -56,6 +56,9 @@ type fakeCatalog struct {
 	saved   []string // "booking id url", what SavePaymentPage was given
 	saveErr error
 
+	confirmed  []string // see webhook_test.go
+	confirmErr error
+
 	cancelled  store.UserBooking // what CancelBooking returns
 	cancelErr  error
 	cancelArgs string // "user/booking"
