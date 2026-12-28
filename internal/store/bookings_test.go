@@ -16,10 +16,11 @@ func TestCreateBooking(t *testing.T) {
 	insertUser(t, "Someone else")
 	user := insertUser(t, "Anna")
 	asked := []int64{second, first}
-	id, err := testStore.CreateBooking(context.Background(), NewBooking{user, uuid.New(), club, asked, at(10, 0), at(12, 0)}, at(9, 0))
+	made, err := testStore.CreateBooking(context.Background(), NewBooking{user, uuid.New(), club, asked, at(10, 0), at(12, 0)}, at(9, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
+	id := made.ID
 	if !slices.Equal(asked, []int64{second, first}) {
 		t.Errorf("the caller's list was changed: %v", asked)
 	}
@@ -136,10 +137,11 @@ func TestIdempotencyKey(t *testing.T) {
 		t.Fatalf("after a refusal: got %v, want ErrNotFound", err)
 	}
 
-	id, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{second, court}, at(12, 0), at(14, 0)}, at(9, 0))
+	made, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{second, court}, at(12, 0), at(14, 0)}, at(9, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
+	id := made.ID
 	if _, err := testStore.CreateBooking(ctx, NewBooking{anna, key, club, []int64{court}, at(12, 0), at(14, 0)}, at(9, 0)); !errors.Is(err, ErrKeyUsed) {
 		t.Errorf("repeat: got %v, want ErrKeyUsed", err)
 	}

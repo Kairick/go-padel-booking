@@ -738,3 +738,15 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] `CreateBooking` reads the price in its own transaction and stores price × courts × hours. A club without a price answers 409.
 - [agent] Mutation check, 12 mutations, each fails a test. Real scenario on the compose service: no price → 409; 40 GEL set, 2 courts for 2 hours → 160 GEL; the price raised to 50 → a repeat gets the same booking with 160, a new one costs 50. Migration up, down, up. Test bookings deleted. `make vet test lint` green.
 - [agent] Codex review of PR #69, 1 finding, real, not fixed: two equal requests in parallel, and the club removes its price between them, so the second gets 409 instead of the booking of the first. Nothing is booked twice and the next repeat gets the booking, as with finding 2 of PR #49.
+
+## 2026-12-25 — Task 4-3b brief: price in the API (issue #70)
+
+- [agent] Brief: the sum of a booking goes to `POST`, `GET /bookings` and cancel, one object with the number and the currency. Options for the price of an hour: A only in `GET /clubs`; B also in `GET /slots`. Recommended B.
+- [owner] Chose B. Why: to see a fresh price.
+- [agent → owner] No objection: a club without a price has `null`; if the price changes while Anna is choosing, the booking takes the new one, she sees it in the answer and has not paid yet.
+
+## 2026-12-25 — Task 4-3b: price in the API (issue #70)
+
+- [agent] `CreateBooking` returns the stored booking instead of the id. The handler no longer calculates the end of the hold a second time, and the first answer and a repeat are made by one function, `toBooking`.
+- [agent] `store.Money`: a sum and its currency together, `nil` when the columns are `NULL`.
+- [agent] Mutation check, 9 mutations, each fails a test. Real scenario with `curl`: 40 in the list of clubs and in the grid; Anna's booking 160; the price raised to 50 → the grid shows 50 at once, Anna's repeat, her list and her cancel still 160, Boris's new booking 50. Test bookings deleted. `make vet test lint` green.

@@ -18,11 +18,11 @@ func TestListBusy(t *testing.T) {
 	user := insertUser(t, "Anna")
 	book := func(club, court int64, from, to int) int64 {
 		t.Helper()
-		id, err := testStore.CreateBooking(context.Background(), NewBooking{user, uuid.New(), club, []int64{court}, at(from, 0), at(to, 0)}, at(9, 0))
+		made, err := testStore.CreateBooking(context.Background(), NewBooking{user, uuid.New(), club, []int64{court}, at(from, 0), at(to, 0)}, at(9, 0))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return id
+		return made.ID
 	}
 	// Asked for 10:00–20:00. Court 1 is booked out of time order.
 	book(club, c1, 15, 17)

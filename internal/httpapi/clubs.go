@@ -21,8 +21,9 @@ type listedClubJSON struct {
 	ID       int64      `json:"id"`
 	Name     string     `json:"name"`
 	Timezone string     `json:"timezone"`
-	Address  *string    `json:"address"`  // nil → null
-	Location *pointJSON `json:"location"` // nil → null
+	Address  *string    `json:"address"`        // nil → null
+	Location *pointJSON `json:"location"`       // nil → null
+	PerHour  *moneyJSON `json:"price_per_hour"` // of one court; null: takes no bookings yet
 }
 
 // pointJSON is enough for the client to make a map link.
@@ -44,7 +45,7 @@ func listClubs(logger *slog.Logger, db Clubs) http.HandlerFunc {
 		}
 		resp := clubsResponse{Clubs: make([]listedClubJSON, 0, len(list))}
 		for _, c := range list {
-			item := listedClubJSON{ID: c.ID, Name: c.Name, Timezone: c.Schedule.Location.String(), Address: c.Address}
+			item := listedClubJSON{ID: c.ID, Name: c.Name, Timezone: c.Schedule.Location.String(), Address: c.Address, PerHour: toMoney(c.PerHour)}
 			if c.Point != nil {
 				item.Location = &pointJSON{Lat: c.Point.Lat, Lon: c.Point.Lon}
 			}

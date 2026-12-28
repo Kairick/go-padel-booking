@@ -22,7 +22,7 @@ import (
 // Bookings is what the createBooking handler needs from the database.
 type Bookings interface {
 	GetClub(ctx context.Context, id int64) (store.Club, error)
-	CreateBooking(ctx context.Context, req store.NewBooking, now time.Time) (int64, error)
+	CreateBooking(ctx context.Context, req store.NewBooking, now time.Time) (store.Booking, error)
 	BookingByKey(ctx context.Context, userID int64, key uuid.UUID, now time.Time) (store.Booking, error)
 }
 
@@ -50,13 +50,35 @@ type bookingResponse struct {
 	CourtIDs []int64   `json:"court_ids"` // by id, not in the order of the request
 	Start    time.Time `json:"start"`     // in the club's zone, as in GET /slots
 	End      time.Time `json:"end"`
+	// Of the whole booking, fixed when it was made. null: booked before prices existed.
+	Price *moneyJSON `json:"price"`
 	// Pay before this moment. Only for a held booking, otherwise there is no such field.
 	HeldUntil *time.Time `json:"held_until,omitempty"`
 }
 
+// toBooking makes the answer to POST and to its repeat; zone is the club's.
+func toBooking(b store.Booking, zone *time.Location) bookingResponse {
+	return bookingResponse{
+		ID: b.ID, Status: b.Status, ClubID: b.ClubID, CourtIDs: b.CourtIDs, Start: b.Start.In(zone), End: b.End.In(zone),
+		Price: toMoney(b.Price), HeldUntil: heldUntil(b.Status, b.HeldUntil, zone),
+	}
+}
+
+// moneyJSON keeps the number and its currency together.
+type moneyJSON struct {
+	Amount   int64  `json:"amount"` // whole units: 40 is 40 GEL
+	Currency string `json:"currency"`
+}
+
+func toMoney(m *store.Money) *moneyJSON {
+	if m == nil {
+		return nil
+	}
+	return &moneyJSON{Amount: m.Amount, Currency: m.Currency}
+}
+
 // heldUntil is the end of the hold as the client sees it: in the club's zone and in
-// whole seconds (the clock of the service has nanoseconds, the database microseconds,
-// and a repeat must get the same answer). nil if the booking is not held.
+// whole seconds. nil if the booking is not held.
 func heldUntil(status string, until *time.Time, zone *time.Location) *time.Time {
 	if status != store.StatusHeld || until == nil {
 		return nil
@@ -119,11 +141,7 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 				writeError(w, logger, http.StatusBadRequest, "this Idempotency-Key was used for another booking")
 				return
 			}
-			zone := club.Schedule.Location
-			writeJSON(w, logger, http.StatusCreated, bookingResponse{
-				ID: b.ID, Status: b.Status, ClubID: b.ClubID, CourtIDs: b.CourtIDs, Start: b.Start.In(zone), End: b.End.In(zone),
-				HeldUntil: heldUntil(b.Status, b.HeldUntil, zone),
-			})
+			writeJSON(w, logger, http.StatusCreated, toBooking(b, club.Schedule.Location))
 		}
 		reqNow := now() // one reading of the clock for all the checks and the hold
 		// Before the rules below: a repeat sent a minute after the start of the
@@ -150,16 +168,12 @@ func createBooking(logger *slog.Logger, db Bookings, now func() time.Time) http.
 		}
 
 		// Whether the courts are free, only the database can say.
-		id, err := db.CreateBooking(ctx, store.NewBooking{
+		booked, err := db.CreateBooking(ctx, store.NewBooking{
 			UserID: userID, Key: key, ClubID: clubID, CourtIDs: courtIDs, Start: slot.Start, End: slot.End,
 		}, reqNow)
 		switch {
 		case err == nil:
-			until := reqNow.Add(availability.HoldFor) // as CreateBooking stores it
-			writeJSON(w, logger, http.StatusCreated, bookingResponse{
-				ID: id, Status: store.StatusHeld, ClubID: clubID, CourtIDs: courtIDs, Start: slot.Start, End: slot.End,
-				HeldUntil: heldUntil(store.StatusHeld, &until, club.Schedule.Location),
-			})
+			writeJSON(w, logger, http.StatusCreated, toBooking(booked, club.Schedule.Location))
 		case errors.Is(err, store.ErrKeyUsed):
 			// The same request came in parallel and was stored after our look-up.
 			made, err := db.BookingByKey(ctx, userID, key, reqNow)

@@ -23,14 +23,14 @@ type myBookingsResponse struct {
 }
 
 type myBookingJSON struct {
-	ID     int64       `json:"id"`
-	Status string      `json:"status"`
-	Club   clubJSON    `json:"club"`
-	Courts []courtJSON `json:"courts"` // a list also for one court
-	Start  time.Time   `json:"start"`  // in the club's zone
-	End    time.Time   `json:"end"`
-	// As in the answer to POST: only for a held booking.
-	HeldUntil *time.Time `json:"held_until,omitempty"`
+	ID        int64       `json:"id"`
+	Status    string      `json:"status"`
+	Club      clubJSON    `json:"club"`
+	Courts    []courtJSON `json:"courts"` // a list also for one court
+	Start     time.Time   `json:"start"`  // in the club's zone
+	End       time.Time   `json:"end"`
+	Price     *moneyJSON  `json:"price"` // as in the answer to POST, and so is held_until
+	HeldUntil *time.Time  `json:"held_until,omitempty"`
 }
 
 type clubJSON struct {
@@ -85,6 +85,7 @@ func toMyBooking(b store.UserBooking) myBookingJSON {
 		Courts: courts,
 		Start:  b.Start.In(b.Location),
 		End:    b.End.In(b.Location),
+		Price:  toMoney(b.Price),
 
 		HeldUntil: heldUntil(b.Status, b.HeldUntil, b.Location),
 	}

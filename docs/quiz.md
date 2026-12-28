@@ -585,3 +585,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. What does `clubs_price_both_or_none` protect from? (where to look: `migrations/000008_add_price.up.sql`)
    - [owner] From a price without a currency and the other way round.
    - [agent] Right: "40" without a currency cannot be charged, nobody knows 40 of what.
+
+## 2026-12-28 — Task 4-3b: price in the API
+
+1. Anna booked for 160 and lost the answer. The club raised the price, Anna repeated the `POST` with the same key. Which sum does she see, and does the request reach the line that calculates the sum? (where to look: `internal/httpapi/bookings.go`, what happens before `CreateBooking`; `internal/store/bookings.go:112`)
+   - [owner] The old sum: there is an idempotency key, and the booking is already in the database with its first price.
+   - [agent] Right. The second half was not answered directly: no, `BookingByKey` finds the booking and the handler answers before `CreateBooking`.
+2. The handler used to calculate "now + 15 minutes" itself, now it takes `held_until` from the database. What could go wrong the old way if somebody changed the time only in `CreateBooking`? (where to look: `RETURNING id, held_until`, `internal/store/bookings.go:124`)
+   - [owner] The time of all the current bookings would change too.
+   - [agent] No: `held_until` is a moment stored in each booking, like the sum, so old bookings keep theirs. The danger is a wrong answer: the database holds for 10 minutes, the first answer promises 15, and a repeat says 10. For later review.
+3. Anna has five bookings, one without a sum (`NULL`). `amount *int64` in `scanUserBooking` becomes `int64`. What does `GET /bookings` show? (where to look: `scanUserBooking` and `ListUserBookings`, `internal/store/bookings.go`)
+   - [owner] Probably a 500.
+   - [agent] Right, and for the whole list: one row that cannot be read hides the four good ones too. The mistake of 2-8 and 4-3a is corrected.

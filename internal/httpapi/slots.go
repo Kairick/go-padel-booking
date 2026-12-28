@@ -33,6 +33,7 @@ type slotsResponse struct {
 	ClubID   int64      `json:"club_id"`
 	Date     string     `json:"date"`
 	Timezone string     `json:"timezone"`
+	PerHour  *moneyJSON `json:"price_per_hour"` // as in GET /clubs
 	Slots    []slotJSON `json:"slots"`
 }
 
@@ -132,6 +133,7 @@ func slots(logger *slog.Logger, catalog Catalog, now func() time.Time) http.Hand
 			ClubID:   club.ID,
 			Date:     date.Format(dateLayout),
 			Timezone: club.Schedule.Location.String(),
+			PerHour:  toMoney(club.PerHour),
 			Slots:    make([]slotJSON, 0, len(free)),
 		}
 		for _, sc := range free {

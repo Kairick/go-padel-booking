@@ -18,11 +18,11 @@ func TestListUserBookings(t *testing.T) {
 	anna, boris, vera := insertUser(t, "Anna"), insertUser(t, "Boris"), insertUser(t, "Vera")
 	book := func(user, club int64, from, to int, courts ...int64) int64 {
 		t.Helper()
-		id, err := testStore.CreateBooking(ctx, NewBooking{user, uuid.New(), club, courts, at(from, 0), at(to, 0)}, at(11, 50))
+		made, err := testStore.CreateBooking(ctx, NewBooking{user, uuid.New(), club, courts, at(from, 0), at(to, 0)}, at(11, 50))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return id
+		return made.ID
 	}
 	// Now is 12:00. Booked out of time order.
 	late := book(anna, batumi, 18, 20, c0, c1) // one booking, not two

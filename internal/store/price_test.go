@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"time"
 	"uuid"
 )
 
@@ -95,4 +97,70 @@ func TestPriceRules(t *testing.T) {
 			t.Errorf("booking, %v %v: violated %q, want %q", tt.value, tt.currency, got, names[1])
 		}
 	}
+}
+
+// Everybody who reads a booking gets the sum it was made with, and CreateBooking
+// returns exactly what a repeat will read later. The club shows its new price.
+func TestPriceIsRead(t *testing.T) {
+	ctx := context.Background()
+	club := insertClub(t, "Read", "Asia/Tbilisi", "08:00", "22:00")
+	one, two, user := insertCourt(t, club, "Court 1"), insertCourt(t, club, "Court 2"), insertUser(t, "Anna")
+	key, now := uuid.New(), at(9, 0).Add(123_456_789) // nanoseconds, which the database cuts
+	made, err := testStore.CreateBooking(ctx, NewBooking{user, key, club, []int64{two, one}, at(10, 0), at(12, 0)}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	perHour := func(want *Money) {
+		t.Helper()
+		all, err := testStore.ListClubs(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed := all[slices.IndexFunc(all, func(c Club) bool { return c.ID == club })]
+		c, err := testStore.GetClub(ctx, club)
+		if err != nil || !sameMoney(c.PerHour, want) || !sameMoney(listed.PerHour, want) {
+			t.Errorf("price of the club: %v, in the list %v, %v, want %v", c.PerHour, listed.PerHour, err, want)
+		}
+	}
+	perHour(&Money{40, "GEL"})
+	if err := setPrice(t, club, 55, "EUR"); err != nil {
+		t.Fatal(err)
+	}
+	perHour(&Money{55, "EUR"})
+
+	want := &Money{160, "GEL"}
+	read, err := testStore.BookingByKey(ctx, user, key, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string]Booking{"created": made, "by key": read} {
+		if b.ID != made.ID || b.Status != StatusHeld || b.ClubID != club || !slices.Equal(b.CourtIDs, []int64{one, two}) ||
+			!b.Start.Equal(at(10, 0)) || !b.End.Equal(at(12, 0)) || !sameMoney(b.Price, want) ||
+			b.HeldUntil == nil || !b.HeldUntil.Equal(at(9, 15).Add(123_456*time.Microsecond)) {
+			t.Errorf("%s: got %+v, price %v, held until %v", name, b, b.Price, b.HeldUntil)
+		}
+	}
+	list, err := testStore.ListUserBookings(ctx, user, now)
+	if err != nil || len(list) != 1 || !sameMoney(list[0].Price, want) {
+		t.Errorf("list: got %+v, %v, want the price %v", list, err, want)
+	}
+
+	// Booked before prices existed, and a club without a price.
+	if _, err := testStore.pool.Exec(ctx, `UPDATE bookings SET amount = NULL, currency = NULL WHERE id = $1`, made.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := setPrice(t, club, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	perHour(nil)
+	if b, err := testStore.BookingByKey(ctx, user, key, now); err != nil || b.Price != nil {
+		t.Errorf("by key without a price: got %v, %v", b.Price, err)
+	}
+	if b, err := testStore.CancelBooking(ctx, user, made.ID, now); err != nil || b.Price != nil {
+		t.Errorf("cancel without a price: got %v, %v", b.Price, err)
+	}
+}
+
+func sameMoney(a, b *Money) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
