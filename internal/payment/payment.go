@@ -1,0 +1,85 @@
+// Package payment asks Stripe for the pages where customers pay. The card number is
+// typed on Stripe's page and never comes to us.
+package payment
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/stripe/stripe-go/v87"
+)
+
+// minorUnits is how many of Stripe's units are in one of ours: we keep whole lari,
+// Stripe takes tetri. A list, not "always 100": the yen has no smaller unit, and
+// 5000 JPY would be charged as 500000.
+var minorUnits = map[string]int64{"GEL": 100, "EUR": 100, "USD": 100}
+
+// returnURL is where Stripe sends the customer after the payment. We have no site yet.
+const returnURL = "https://example.com/"
+
+// Order is what the customer pays for: one held booking.
+type Order struct {
+	BookingID int64
+	Title     string // shown on the page
+	Amount    int64  // whole units of Currency, as everywhere in our code
+	Currency  string // ISO 4217, "GEL"
+	HeldUntil time.Time
+}
+
+// Stripe creates payment pages (Checkout Sessions).
+type Stripe struct {
+	client *stripe.Client
+}
+
+// New returns a Stripe that uses this secret key. It does not call Stripe yet.
+func New(key string) *Stripe { return newStripe(key, stripe.APIURL) }
+
+func newStripe(key, url string) *Stripe {
+	return &Stripe{stripe.NewClient(key, stripe.WithBackends(stripe.NewBackendsWithConfig(&stripe.BackendConfig{
+		URL: stripe.String(url),
+		// One, not two: the customer waits. A repeat is safe, see the key in CreatePage.
+		MaxNetworkRetries: stripe.Int64(1),
+		// Errors are returned and logged by the caller; the library would print them again.
+		LeveledLogger:   &stripe.LeveledLogger{Level: stripe.LevelNull},
+		EnableTelemetry: stripe.Bool(false),
+	})))}
+}
+
+// CreatePage returns the URL of the payment page for the order. For the same order it
+// is the same page. The library itself would wait up to 80 seconds: ctx must have a deadline.
+func (s *Stripe) CreatePage(ctx context.Context, o Order) (string, error) {
+	units, ok := minorUnits[o.Currency]
+	if !ok {
+		return "", fmt.Errorf("payment page for booking %d: currency %q is not supported", o.BookingID, o.Currency)
+	}
+	id := strconv.FormatInt(o.BookingID, 10)
+	params := &stripe.CheckoutSessionCreateParams{
+		Mode: stripe.String(stripe.CheckoutSessionModePayment),
+		// Only cards: some other methods confirm the payment days later, a hold is 15 minutes.
+		AllowedPaymentMethodTypes: []*string{stripe.String("card")},
+		LineItems: []*stripe.CheckoutSessionCreateLineItemParams{{
+			Quantity: stripe.Int64(1),
+			PriceData: &stripe.CheckoutSessionCreateLineItemPriceDataParams{
+				Currency:    stripe.String(strings.ToLower(o.Currency)),
+				UnitAmount:  stripe.Int64(o.Amount * units),
+				ProductData: &stripe.CheckoutSessionCreateLineItemPriceDataProductDataParams{Name: stripe.String(o.Title)},
+			},
+		}},
+		ClientReferenceID: stripe.String(id), // to find the booking when the payment comes
+		SuccessURL:        stripe.String(returnURL),
+		// Stripe allows 30 minutes from now at least, more than our hold. Counted from
+		// the hold, not from now: a repeat must send exactly the same request.
+		ExpiresAt: stripe.Int64(o.HeldUntil.Add(31 * time.Minute).Unix()),
+	}
+	// Stripe answers a known key with the page it has already made. The time is in the
+	// key because ids start from 1 again in a new local database, and Stripe remembers.
+	params.SetIdempotencyKey("booking-" + id + "-" + strconv.FormatInt(o.HeldUntil.UnixMicro(), 10))
+	page, err := s.client.V1CheckoutSessions.Create(ctx, params)
+	if err != nil {
+		return "", fmt.Errorf("payment page for booking %d: %w", o.BookingID, err)
+	}
+	return page.URL, nil
+}

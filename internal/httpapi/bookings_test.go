@@ -72,7 +72,7 @@ func postBookingAt(t *testing.T, hour, minute int, cat *fakeCatalog, path, body 
 	}
 	clock := func() time.Time { return time.Date(2026, 12, 18, hour, minute, 0, 0, tbilisi) }
 	var logs bytes.Buffer
-	router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, cat, clock)
+	router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, cat, nil, clock)
 	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	for _, k := range keys {
 		r.Header.Add("Idempotency-Key", k)

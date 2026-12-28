@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-var vars = []string{"PORT", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL"}
+var vars = []string{"PORT", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL", "STRIPE_SECRET_KEY"}
 
 const dbURL = "postgres://u:p@localhost:5432/db"
 
@@ -33,6 +33,11 @@ func TestLoad(t *testing.T) {
 			want: Config{Port: 8080, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL}},
 		{name: "all set", env: map[string]string{"PORT": "9090", "LOG_LEVEL": "DEBUG", "LOG_FORMAT": "json"},
 			want: Config{Port: 9090, LogLevel: slog.LevelDebug, LogFormat: "json", DatabaseURL: dbURL}},
+		{name: "stripe key", env: map[string]string{"STRIPE_SECRET_KEY": "sk_test_1"},
+			want: Config{Port: 8080, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL, StripeKey: "sk_test_1"}},
+		{name: "stripe key empty", env: map[string]string{"STRIPE_SECRET_KEY": ""},
+			want: Config{Port: 8080, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL}},
+		{name: "stripe live key", env: map[string]string{"STRIPE_SECRET_KEY": "sk_live_secret"}, wantErr: "STRIPE_SECRET_KEY"},
 		{name: "database url missing", env: map[string]string{"DATABASE_URL": ""}, wantErr: "DATABASE_URL"},
 		{name: "database url only whitespace", env: map[string]string{"DATABASE_URL": " \t "}, wantErr: "DATABASE_URL"},
 		{name: "port not a number", env: map[string]string{"PORT": "abc"}, wantErr: "PORT"},
@@ -56,6 +61,9 @@ func TestLoad(t *testing.T) {
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("err = %v, want it to mention %q", err, tt.wantErr)
+				}
+				if strings.Contains(err.Error(), "sk_live_secret") {
+					t.Errorf("the error shows the key: %v", err)
 				}
 				return
 			}

@@ -750,3 +750,20 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] `CreateBooking` returns the stored booking instead of the id. The handler no longer calculates the end of the hold a second time, and the first answer and a repeat are made by one function, `toBooking`.
 - [agent] `store.Money`: a sum and its currency together, `nil` when the columns are `NULL`.
 - [agent] Mutation check, 9 mutations, each fails a test. Real scenario with `curl`: 40 in the list of clubs and in the grid; Anna's booking 160; the price raised to 50 → the grid shows 50 at once, Anna's repeat, her list and her cancel still 160, Boris's new booking 50. Test bookings deleted. `make vet test lint` green.
+
+## 2026-12-28 — Task 4-4 brief: payment through Stripe
+
+- [agent] Brief. When to create the page: A a separate request, B together with the booking. How to call Stripe: A the `stripe-go` library, B our own code on `net/http`. Recommended A in both.
+- [owner] Chose A in both. Why: the advantages listed in the brief, and the drawbacks are not that critical.
+- [agent] Checked in the docs: GEL is a supported currency; a page lives 30 minutes at least, our hold 15, so we must close it ourselves. Split: 4-4a the link, 4-4b closing the page.
+- [owner] Asked whether the Stripe account of the company is enough or colleagues would see it. [agent → owner] A separate account on a personal email: by the docs, admins of an account get into all its sandboxes, private ones too.
+
+## 2026-12-28 — Task 4-4a: a link to the payment page (issue #72)
+
+- [agent] `POST /bookings/{id}/payment` → `{"url": ...}`. Only for a hold that is not overdue, only for its owner. Stripe fails → 502, the booking stays. No key → 503, the rest works.
+- [agent] One limit of 5 seconds for the query and Stripe together, less than the 8 seconds of a stop. No transaction is open during the call.
+- [agent] The idempotency key is made from the id and `held_until`: a repeat gets the same page. Known limit, by the docs: Stripe also remembers a 500 under the key for a day; such a booking has to be cancelled and made again.
+- [agent] Only cards: other methods may confirm the payment days later. Only GEL, EUR, USD: the yen has no minor unit, ×100 would charge a hundred times more.
+- [agent] A live key (`sk_live_`) stops the start: this project must not be able to charge a real card.
+- [agent] The code is larger than the limit of a task (about 220 lines without tests): the client is not useful without the endpoint.
+- [agent] Checks: `make vet test lint`; 14 mutations, each fails a test; the request is accepted by `stripe-mock`, which checks it against Stripe's API description. `curl` on the compose service: no key 503, a wrong key 502 from the real Stripe (the log shows the key masked), somebody else's booking 404, cancelled 409. With a real test key: not checked yet, waits for the owner's account.

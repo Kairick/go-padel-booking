@@ -6,6 +6,8 @@ services:
       LOG_FORMAT: json # one JSON object per line, as in production
       # Host "db" is the service name below; local-only password, as in POSTGRES_PASSWORD.
       DATABASE_URL: postgres://padel:padel@db:5432/padel?sslmode=disable
+      # A secret, from the file .env next to this one (not in git). Empty: no payments.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
     ports:
       - "127.0.0.1:8080:8080" # reachable only from this machine
     depends_on:

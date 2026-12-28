@@ -17,6 +17,9 @@ type Config struct {
 	// DatabaseURL is DATABASE_URL, required: a PostgreSQL URL such as
 	// postgres://user:password@host:5432/db. It holds a password: never log it.
 	DatabaseURL string
+	// StripeKey is STRIPE_SECRET_KEY, optional: without it the service works but takes
+	// no payments. A secret: never log it.
+	StripeKey string
 }
 
 // Load reads the settings from the environment, using defaults for unset variables.
@@ -70,6 +73,14 @@ func Load() (Config, error) {
 	// fall back to PG* variables or a local socket, i.e. to some other database.
 	if strings.TrimSpace(cfg.DatabaseURL) == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL: required, not set")
+	}
+
+	// Empty counts as not set: compose passes an empty value if there is none in .env.
+	// Only test keys: this project must not be able to charge a real card. The value is
+	// not quoted in the error, it is a secret.
+	cfg.StripeKey = os.Getenv("STRIPE_SECRET_KEY")
+	if k := cfg.StripeKey; k != "" && !strings.HasPrefix(k, "sk_test_") && !strings.HasPrefix(k, "rk_test_") {
+		return Config{}, fmt.Errorf("STRIPE_SECRET_KEY: not a test key, it must start with sk_test_ or rk_test_")
 	}
 
 	return cfg, nil

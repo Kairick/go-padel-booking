@@ -87,7 +87,9 @@ CI (`.github/workflows/ci.yml`) writes the same commands directly, by owner's ch
 keep the two in sync when changing either. CI also builds the Docker image (`docker` job).
 
 Env vars (`internal/config`): `PORT` (8080), `LOG_LEVEL` (info: debug/info/warn/error),
-`LOG_FORMAT` (text: text/json), `DATABASE_URL` (required, no default; holds a password, never log it).
+`LOG_FORMAT` (text: text/json), `DATABASE_URL` (required, no default; holds a password, never log it),
+`STRIPE_SECRET_KEY` (optional, a secret, never log it; only `sk_test_`/`rk_test_`; without it payments answer 503). For `make up` it is
+read from `.env` in the root of the repo (gitignored).
 Invalid or missing value → error and exit code 1.
 Stop (Ctrl+C, SIGTERM): requests in flight get up to 8 seconds (`stopTimeout`), exit code 0, or 1 if some were cut off; a second
 signal kills at once (journal 2026-12-25, 4-2b). In fish: `env PORT=9090 make run`.
@@ -118,6 +120,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
   `currency`), the sum is fixed in `bookings.amount`. Stripe takes minor units: convert only at its boundary (journal 2026-12-25, 4-3).
   A club without a price takes no bookings; locally:
   `docker compose exec db psql -U padel -d padel -c "UPDATE clubs SET price_per_hour = 40, currency = 'GEL'"`
+- Payment: Stripe Checkout through `stripe-go` v87, package `internal/payment`; `POST /bookings/{id}/payment` gives the link, the booking
+  does not wait for Stripe. Never call Stripe inside a transaction; always with a deadline and an idempotency key (journal 2026-12-28, 4-4)
 - Cancelling: `POST /bookings/{id}/cancel`, a hold at any time, a confirmed booking up to 1 hour before the start (`availability.CancelBefore`), final (journal 2026-12-25, 2-7)
 - Several courts: `court_ids` in `POST`, all or none, no limit on their number (3-1, 3-2b). A person always chooses the courts:
   no "any N free courts" mode, owner's decision (journal 2026-12-25, stage 3 closed)

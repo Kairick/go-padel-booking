@@ -340,6 +340,24 @@ func (s *Store) checkUser(ctx context.Context, userID int64) error {
 	return nil
 }
 
+// GetUserBooking returns one booking of the user in any status, or ErrUnknownUser, or
+// ErrNotFound (somebody else's is not told apart from a missing one). An overdue hold
+// may still be held: check HeldUntil.
+func (s *Store) GetUserBooking(ctx context.Context, userID, id int64) (UserBooking, error) {
+	b, err := scanUserBooking(s.pool.QueryRow(ctx, selectUserBooking+
+		`WHERE b.id = $1 AND b.user_id = $2`+groupUserBooking, id, userID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := s.checkUser(ctx, userID); err != nil {
+			return UserBooking{}, fmt.Errorf("booking %d: %w", id, err)
+		}
+		return UserBooking{}, fmt.Errorf("booking %d of user %d: %w", id, userID, ErrNotFound)
+	}
+	if err != nil {
+		return UserBooking{}, fmt.Errorf("booking %d: %w", id, err)
+	}
+	return b, nil
+}
+
 // CancelBooking cancels the user's booking if it starts at startsFrom or later,
 // and returns it. A hold is cancelled whenever it starts: nobody has paid yet.
 // Already cancelled or expired: returned as it is, nothing changes. Errors:
@@ -358,16 +376,9 @@ func (s *Store) CancelBooking(ctx context.Context, userID, id int64, startsFrom 
 		return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, err)
 	}
 
-	b, err := scanUserBooking(s.pool.QueryRow(ctx, selectUserBooking+
-		`WHERE b.id = $1 AND b.user_id = $2`+groupUserBooking, id, userID))
-	if errors.Is(err, pgx.ErrNoRows) {
-		if err := s.checkUser(ctx, userID); err != nil {
-			return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, err)
-		}
-		return UserBooking{}, fmt.Errorf("cancel booking %d of user %d: %w", id, userID, ErrNotFound)
-	}
+	b, err := s.GetUserBooking(ctx, userID, id)
 	if err != nil {
-		return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, err)
+		return UserBooking{}, fmt.Errorf("cancel booking: %w", err)
 	}
 	// Nothing changed: it was over before (fine) or it is too late.
 	if tag.RowsAffected() == 0 && b.Status != StatusCancelled && b.Status != StatusExpired {

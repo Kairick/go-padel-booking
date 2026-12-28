@@ -14,13 +14,15 @@ type Storage interface {
 	Catalog
 	Bookings
 	UserBookings
+	UserBookingGetter
 }
 
 // NewRouter returns the service's HTTP handler with all routes registered.
 // Every request, including 404 and 405 answered by the mux, is logged to logger;
 // a panic in a handler becomes a 500 response. db is used by /ready,
-// data and now (the clock) by the handlers under /clubs and /bookings.
-func NewRouter(logger *slog.Logger, db Pinger, data Storage, now func() time.Time) http.Handler {
+// data and now (the clock) by the handlers under /clubs and /bookings, pay by the
+// payment of a booking; pay is nil if payments are not set up.
+func NewRouter(logger *slog.Logger, db Pinger, data Storage, pay Payments, now func() time.Time) http.Handler {
 	mux := http.NewServeMux()
 	// "GET /health": method in the pattern (Go 1.22+). It also serves HEAD; other methods get 405 automatically.
 	mux.HandleFunc("GET /health", health(logger))
@@ -31,6 +33,7 @@ func NewRouter(logger *slog.Logger, db Pinger, data Storage, now func() time.Tim
 	mux.HandleFunc("POST /clubs/{id}/bookings", createBooking(logger, data, now))
 	mux.HandleFunc("GET /bookings", myBookings(logger, data, now))
 	mux.HandleFunc("POST /bookings/{id}/cancel", cancelBooking(logger, data, now))
+	mux.HandleFunc("POST /bookings/{id}/payment", payBooking(logger, data, pay, now))
 	// Outer to inner: log every request, turn panics into 500, route.
 	return logRequests(logger, recoverPanics(logger, mux))
 }
