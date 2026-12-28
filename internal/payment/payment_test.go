@@ -52,7 +52,8 @@ func TestCreatePage(t *testing.T) {
 	}
 	want := url.Values{
 		"mode": {"payment"}, "allowed_payment_method_types[0]": {"card"}, "client_reference_id": {"15"},
-		"success_url": {returnURL}, "expires_at": {"1798451160"}, // 09:46:00
+		"adaptive_pricing[enabled]": {"false"},
+		"success_url":               {returnURL}, "expires_at": {"1798451160"}, // 09:46:00
 		"line_items[0][quantity]": {"1"}, "line_items[0][price_data][currency]": {"gel"},
 		"line_items[0][price_data][unit_amount]":        {"16000"}, // tetri
 		"line_items[0][price_data][product_data][name]": {"Batumi Padel"},

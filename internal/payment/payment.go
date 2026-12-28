@@ -60,6 +60,9 @@ func (s *Stripe) CreatePage(ctx context.Context, o Order) (string, error) {
 		Mode: stripe.String(stripe.CheckoutSessionModePayment),
 		// Only cards: some other methods confirm the payment days later, a hold is 15 minutes.
 		AllowedPaymentMethodTypes: []*string{stripe.String("card")},
+		// Off: otherwise Stripe may offer the sum in the currency of the customer's card, with
+		// its own markup. The customer pays exactly what the booking says.
+		AdaptivePricing: &stripe.CheckoutSessionCreateAdaptivePricingParams{Enabled: stripe.Bool(false)},
 		LineItems: []*stripe.CheckoutSessionCreateLineItemParams{{
 			Quantity: stripe.Int64(1),
 			PriceData: &stripe.CheckoutSessionCreateLineItemPriceDataParams{
