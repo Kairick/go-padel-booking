@@ -18,6 +18,7 @@ import (
 
 	"github.com/Kairick/go-padel-booking/internal/config"
 	"github.com/Kairick/go-padel-booking/internal/httpapi"
+	"github.com/Kairick/go-padel-booking/internal/payment"
 	"github.com/Kairick/go-padel-booking/internal/store"
 	"github.com/Kairick/go-padel-booking/internal/worker"
 )
@@ -66,7 +67,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	st := store.New(pool)
 	srv := &http.Server{
 		Addr:    ":" + strconv.Itoa(cfg.Port),
-		Handler: httpapi.NewRouter(logger, pool, st, time.Now),
+		Handler: httpapi.NewRouter(logger, pool, st, newPayments(cfg.StripeKey, logger), time.Now),
 		// Without it a client can hold a connection open by sending headers slowly (Slowloris).
 		ReadHeaderTimeout: 5 * time.Second,
 		// The whole request, body included: without it a client that sends half of a
@@ -114,6 +115,16 @@ func serve(ctx context.Context, srv *http.Server, ln net.Listener, logger *slog.
 		return fmt.Errorf("stop: some requests were cut off after %v: %w", timeout, err)
 	}
 	return nil
+}
+
+// newPayments returns nil if there is no key. The type is the interface on purpose: a nil
+// *payment.Stripe put into it would not be equal to nil, and the check in httpapi would miss it.
+func newPayments(key string, logger *slog.Logger) httpapi.Payments {
+	if key == "" {
+		logger.Warn("STRIPE_SECRET_KEY is not set, payments are off")
+		return nil
+	}
+	return payment.New(key)
 }
 
 // openPool creates the one pool for the whole process, shared by all requests.

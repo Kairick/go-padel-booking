@@ -33,7 +33,7 @@ var myNow = time.Date(2026, 12, 18, 8, 30, 0, 0, time.UTC)
 func getMyBookings(t *testing.T, cat *fakeCatalog, users ...string) (*httptest.ResponseRecorder, string) {
 	t.Helper()
 	var logs bytes.Buffer
-	router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, cat, func() time.Time { return myNow })
+	router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, cat, nil, func() time.Time { return myNow })
 	r := httptest.NewRequest(http.MethodGet, "/bookings", nil)
 	for _, u := range users {
 		r.Header.Add("X-User-ID", u)
@@ -110,7 +110,7 @@ func TestMyBookingsRefused(t *testing.T) {
 
 func postCancel(cat *fakeCatalog, id string, users ...string) (*httptest.ResponseRecorder, string) {
 	var logs bytes.Buffer
-	router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, cat, func() time.Time { return myNow })
+	router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, cat, nil, func() time.Time { return myNow })
 	r := httptest.NewRequest(http.MethodPost, "/bookings/"+id+"/cancel", nil)
 	for _, u := range users {
 		r.Header.Add("X-User-ID", u)

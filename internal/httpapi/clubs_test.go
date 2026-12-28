@@ -22,7 +22,7 @@ func (f *fakeCatalog) ListClubs(ctx context.Context) ([]store.Club, error) {
 
 func getClubs(cat *fakeCatalog) (*httptest.ResponseRecorder, string) {
 	var logs bytes.Buffer
-	router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, cat, time.Now)
+	router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, cat, nil, time.Now)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/clubs", nil))
 	return rec, logs.String()

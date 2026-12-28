@@ -91,18 +91,28 @@ func toMyBooking(b store.UserBooking) myBookingJSON {
 	}
 }
 
+// userAndBooking reads the user and the id from a request to /bookings/{id}/...
+// If one of them is bad, it answers by itself and returns false.
+func userAndBooking(w http.ResponseWriter, r *http.Request, logger *slog.Logger) (userID, id int64, ok bool) {
+	userID, ok = requestUser(r)
+	if !ok {
+		writeError(w, logger, http.StatusUnauthorized, badUserHeader)
+		return 0, 0, false
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, logger, http.StatusBadRequest, "booking id must be a positive integer")
+		return 0, 0, false
+	}
+	return userID, id, true
+}
+
 // cancelBooking answers POST /bookings/{id}/cancel with the cancelled booking.
 // A repeat gets the same answer, so no idempotency key is needed here.
 func cancelBooking(logger *slog.Logger, db UserBookings, now func() time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requestUser(r)
+		userID, id, ok := userAndBooking(w, r, logger)
 		if !ok {
-			writeError(w, logger, http.StatusUnauthorized, badUserHeader)
-			return
-		}
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if err != nil || id <= 0 {
-			writeError(w, logger, http.StatusBadRequest, "booking id must be a positive integer")
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), bookingTimeout)

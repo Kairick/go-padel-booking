@@ -51,6 +51,9 @@ type fakeCatalog struct {
 	mineErr error
 	mineNow time.Time
 
+	got    store.UserBooking // what GetUserBooking returns, see payments_test.go
+	gotErr error
+
 	cancelled  store.UserBooking // what CancelBooking returns
 	cancelErr  error
 	cancelArgs string // "user/booking"
@@ -237,7 +240,7 @@ func TestSlots(t *testing.T) {
 				now = morning
 			}
 			clock := func() time.Time { return now }
-			router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, tt.catalog, clock)
+			router := NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), &fakePinger{}, tt.catalog, nil, clock)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
 
@@ -289,7 +292,7 @@ func TestSlots(t *testing.T) {
 func TestSlotsQueryDeadline(t *testing.T) {
 	cat := &fakeCatalog{club: store.Club{ID: 1, Schedule: availability.Schedule{Location: time.UTC, Open: 8 * time.Hour, Close: 9 * time.Hour}}}
 	clock := func() time.Time { return time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC) }
-	router := NewRouter(slog.New(slog.DiscardHandler), &fakePinger{}, cat, clock)
+	router := NewRouter(slog.New(slog.DiscardHandler), &fakePinger{}, cat, nil, clock)
 	start := time.Now()
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/clubs/1/slots?date=2026-12-18", nil))
@@ -329,7 +332,7 @@ func TestSlotsAsksForOpenHours(t *testing.T) {
 			day, _ := time.ParseInLocation(dateLayout, tt.date, loc)
 			return day
 		}
-		router := NewRouter(slog.New(slog.DiscardHandler), &fakePinger{}, cat, clock)
+		router := NewRouter(slog.New(slog.DiscardHandler), &fakePinger{}, cat, nil, clock)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/clubs/1/slots?date="+tt.date, nil))
 		start, end := cat.during.Start.UTC().Format(time.RFC3339), cat.during.End.UTC().Format(time.RFC3339)
@@ -345,7 +348,7 @@ func TestSlotsAsksForOpenHours(t *testing.T) {
 // TestSlotsMethod: only GET (and HEAD, which the mux adds) reach the handler.
 func TestSlotsMethod(t *testing.T) {
 	cat := &fakeCatalog{}
-	router := NewRouter(slog.New(slog.DiscardHandler), &fakePinger{}, cat, time.Now)
+	router := NewRouter(slog.New(slog.DiscardHandler), &fakePinger{}, cat, nil, time.Now)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/clubs/1/slots?date=2026-12-18", nil))
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" || cat.calls != 0 {
@@ -373,7 +376,7 @@ func TestSlotsClockReadOnce(t *testing.T) {
 		}
 		return time.Date(2026, 12, 18, 9, 0, 0, 0, tbilisi)
 	}
-	router := NewRouter(slog.New(slog.DiscardHandler), &fakePinger{}, cat, clock)
+	router := NewRouter(slog.New(slog.DiscardHandler), &fakePinger{}, cat, nil, clock)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/clubs/1/slots?date=2026-12-18", nil))
 	if calls != 1 || !strings.Contains(rec.Body.String(), `"start":"2026-12-18T09:00:00+04:00"`) {

@@ -597,3 +597,17 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. Anna has five bookings, one without a sum (`NULL`). `amount *int64` in `scanUserBooking` becomes `int64`. What does `GET /bookings` show? (where to look: `scanUserBooking` and `ListUserBookings`, `internal/store/bookings.go`)
    - [owner] Probably a 500.
    - [agent] Right, and for the whole list: one row that cannot be read hides the four good ones too. The mistake of 2-8 and 4-3a is corrected.
+
+## 2026-12-28 — Task 4-4a: a link to the payment page
+
+- [owner] Diff question: can a `switch` choose nothing and go on? [agent] Yes, without `default` it does nothing (↔ `match` without `case _`). In `payBooking` every `case` is a reason to refuse, so "nothing chosen" means "can be paid".
+
+1. Anna pressed "Pay" twice. How many pages does Stripe create, and why? (where to look: `internal/payment/payment.go:82`)
+   - [owner] One, because we use an idempotency key.
+   - [agent] Right: the key is made from the booking, so it is the same both times, and Stripe answers with the page it has already made.
+2. Stripe hangs. What does Anna get, after how many seconds, and what happens to her booking? (where to look: `internal/httpapi/payments.go:42` and 77)
+   - [owner] A cancel after the 5 second timeout, she sees an error about the payment. There is a retry too, apparently if we have reached Stripe. The booking has already been made by then.
+   - [agent] Right: 502, the booking stays held until `held_until`, she can try again. About the retry: our library makes it, not Stripe, after a quick failure (a 500 or a broken connection, also when Stripe was not reached). If Stripe hangs, the 5 seconds are over and there is no retry.
+3. The call to Stripe is moved into the transaction of `CreateBooking`, Stripe thinks for 4 seconds. What happens to Boris, who books the same court for another time? (where to look: `internal/store/bookings.go`, "Lock the court rows")
+   - [owner] The court is locked and nobody can book anything on it.
+   - [agent] Right. More exactly: Boris is not refused at once, he waits for the lock, though his time is free. His own limit is 3 seconds (`bookingTimeout`), so he may get a 500. Other courts and the grid work as usual.
