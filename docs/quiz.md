@@ -635,3 +635,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. The first of three pages is not closed, Stripe returned an error. What happens to the other two, and what changes with `return` instead of `continue`? (where to look: `internal/worker/worker.go:101`)
    - [owner] They are tried too. With `return` only one is closed and that is all, the code does not go on.
    - [agent] Right about `continue`. With `return` not one but none is closed: the first has failed, the others are not reached. And the next pass begins with the same page, so they wait as long as it fails.
+
+## 2026-12-28 — Task 4-5: webhook
+
+1. A stranger knows the number of their booking and sends us `POST /stripe/webhook` "the booking is paid". What stops them? (where to look: `internal/payment/event.go:30-41`)
+   - [owner] The webhook will not match.
+   - [agent] Right, if this is about the signature: it is made from the body and the secret `whsec_...`, which only Stripe and we know. A real event cannot be changed either: another body needs another signature.
+2. The database is down, we answer 500. What if we answered 200? (where to look: `internal/httpapi/webhook.go:57-64`)
+   - [owner] Stripe would not send the webhook again, and the event would be lost.
+   - [agent] Right. For Anna: the money is taken, and in 15 minutes the hold expires.
+3. Why 200 for an expired booking, though we could not confirm it? (where to look: `internal/httpapi/webhook.go:59`)
+   - [owner] Probably the worker has already handled it.
+   - [agent] No. The worker has only expired the booking, nobody has handled the money. 200 means "received, do not send again": the booking stays expired however many times the event comes. 500 is for what may pass by itself, like a database that is down. For later review.
