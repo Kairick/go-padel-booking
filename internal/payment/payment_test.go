@@ -43,8 +43,8 @@ var order = Order{BookingID: 15, Title: "Batumi Padel", Amount: 160, Currency: "
 func TestCreatePage(t *testing.T) {
 	s, got := fakeStripe(t, http.StatusOK)
 	page, err := s.CreatePage(context.Background(), order)
-	if err != nil || page != "https://checkout.stripe.com/c/pay/cs_test_1" {
-		t.Fatalf("got %q, %v", page, err)
+	if err != nil || page != (Page{"cs_test_1", "https://checkout.stripe.com/c/pay/cs_test_1"}) {
+		t.Fatalf("got %+v, %v", page, err)
 	}
 	r := (*got)[0]
 	if r.path != "POST /v1/checkout/sessions" || r.auth != "Bearer sk_test_1" || r.key != "booking-15-1798449300123456" {
@@ -76,8 +76,8 @@ func TestCreatePageRetry(t *testing.T) {
 
 func TestCreatePageErrors(t *testing.T) {
 	s, got := fakeStripe(t, http.StatusInternalServerError)
-	if page, err := s.CreatePage(context.Background(), order); err == nil || page != "" {
-		t.Errorf("Stripe is down: got %q, %v", page, err)
+	if page, err := s.CreatePage(context.Background(), order); err == nil || page != (Page{}) {
+		t.Errorf("Stripe is down: got %+v, %v", page, err)
 	}
 	if len(*got) != 2 {
 		t.Errorf("%d requests, want 2", len(*got))

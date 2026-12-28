@@ -14,7 +14,7 @@ type Storage interface {
 	Catalog
 	Bookings
 	UserBookings
-	UserBookingGetter
+	PaidBookings
 }
 
 // NewRouter returns the service's HTTP handler with all routes registered.

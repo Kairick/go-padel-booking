@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -22,16 +23,22 @@ func (f *fakeCatalog) GetUserBooking(ctx context.Context, userID, id int64) (sto
 	return f.got, f.gotErr
 }
 
+func (f *fakeCatalog) SavePaymentPage(ctx context.Context, bookingID int64, page store.PaymentPage) error {
+	f.record(ctx, bookingID)
+	f.saved = append(f.saved, fmt.Sprint(bookingID, " ", page.ID, " ", page.URL))
+	return f.saveErr
+}
+
 type fakePayments struct {
 	err      error
 	orders   []payment.Order
 	deadline time.Time
 }
 
-func (f *fakePayments) CreatePage(ctx context.Context, o payment.Order) (string, error) {
+func (f *fakePayments) CreatePage(ctx context.Context, o payment.Order) (payment.Page, error) {
 	f.orders = append(f.orders, o)
 	f.deadline, _ = ctx.Deadline()
-	return "https://pay.example/1", f.err
+	return payment.Page{ID: "cs_1", URL: "https://pay.example/1"}, f.err
 }
 
 func pay(t *testing.T, cat *fakeCatalog, payments Payments, id, user string) (*httptest.ResponseRecorder, string) {
@@ -66,12 +73,42 @@ func TestPayBooking(t *testing.T) {
 		t.Errorf("got %d %s, want 200 %s", rec.Code, rec.Body, want)
 	}
 	want := []payment.Order{{BookingID: 15, Title: "Batumi Padel, 19.12.2026 10:00–12:00", Amount: 160, Currency: "GEL", HeldUntil: *b.HeldUntil}}
-	if !slices.Equal(p.orders, want) || !slices.Equal(cat.ids, []int64{42, 15}) {
+	if !slices.Equal(p.orders, want) || !slices.Equal(cat.ids, []int64{42, 15, 15}) {
 		t.Errorf("ordered %+v for %v, want %+v", p.orders, cat.ids, want)
 	}
-	// One limit for the query and the call to Stripe together.
+	if !slices.Equal(cat.saved, []string{"15 cs_1 https://pay.example/1"}) {
+		t.Errorf("saved %q", cat.saved)
+	}
+	// One limit for the queries and the call to Stripe together.
+	if !cat.deadlines[1].Equal(p.deadline) {
+		t.Errorf("deadlines: Stripe %v, saving %v", p.deadline, cat.deadlines[1])
+	}
 	if p.deadline.IsZero() || !p.deadline.Equal(cat.deadlines[0]) || p.deadline.After(time.Now().Add(paymentTimeout)) || p.deadline.Before(before) {
 		t.Errorf("deadlines: Stripe %v, query %v", p.deadline, cat.deadlines[0])
+	}
+}
+
+// The page is already stored: the same link, and Stripe is not asked.
+func TestPayBookingRepeat(t *testing.T) {
+	b, p := heldBooking(t), &fakePayments{}
+	b.PageURL = "https://pay.example/old"
+	cat := &fakeCatalog{got: b}
+	rec, _ := pay(t, cat, p, "15", "42")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "pay.example/old") || len(p.orders) != 0 || len(cat.saved) != 0 {
+		t.Errorf("got %d %s, %d pages made, saved %q", rec.Code, rec.Body, len(p.orders), cat.saved)
+	}
+	// But a page of a lost booking is not given out.
+	*b.HeldUntil = myNow
+	if rec, _ := pay(t, &fakeCatalog{got: b}, p, "15", "42"); rec.Code != http.StatusConflict {
+		t.Errorf("overdue: got %d, want 409", rec.Code)
+	}
+}
+
+// We could not store the page: no link, or nobody could close it later.
+func TestPayBookingNotSaved(t *testing.T) {
+	rec, _ := pay(t, &fakeCatalog{got: heldBooking(t), saveErr: errors.New("db")}, &fakePayments{}, "15", "42")
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "pay.example") {
+		t.Errorf("got %d %s, want 500 without the link", rec.Code, rec.Body)
 	}
 }
 

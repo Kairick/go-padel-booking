@@ -770,3 +770,16 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Codex review of PR #73, three findings. Fixed: Stripe's Adaptive Pricing is switched off, otherwise the customer could be offered another currency with a markup. Not fixed: the club is renamed between two requests for the link → Stripe refuses the repeat, 502 (a window of 15 minutes; to be closed in 4-4b, where the page is stored with the booking). Not fixed: a club with a currency that we do not send to Stripe still takes bookings, which cannot be paid; clubs are set up by us, all are in GEL.
 - [owner] Paid on the real Stripe page in test mode and checked the club, the time and the sum. [agent] Stripe's side agrees: paid, 16000 tetri, the id of our booking. The booking stays `held`: we learn about payments in 4-5.
 - [agent] The owner's file with the key was named `.evn`, which git does not ignore. Renamed to `.env`; it was never committed.
+
+## 2026-12-28 — Task 4-4b brief: close the payment page
+
+- [agent] The problem: the hold is over, the court is Boris's, Anna's page still takes money for about half an hour. Options: A the worker closes the pages of lost bookings; B a hold of 30 minutes; C do not close, refund later. Where to keep the page: A columns in `bookings`; B a table `payments`. Recommended A in both.
+- [owner] Chose A in both. Why: no extra entities in the database; the worker is fine.
+- [agent] Split by size: 4-4b stores the page, 4-4c closes it (issue #75).
+
+## 2026-12-28 — Task 4-4b: the page is stored in the booking (issue #74)
+
+- [agent] Migration 000009: `payment_page_id` and `payment_page_url`, both or none. A repeat answers from the database: 3 ms instead of 0.2–0.7 s.
+- [agent] The page is made but not stored → 500 without the link: a page we do not know could not be closed. The next request gets the same page from Stripe by the idempotency key.
+- [agent] The page is stored whatever the status is: the booking may be cancelled while Stripe is making the page, and the page must be closed all the same.
+- [agent] Checks: 9 mutations, each fails a test; the migration up, down, up; real Stripe in test mode: the club renamed → the same link (the finding of Codex in #73 is closed), the page forgotten by our database → the same link again, cancelled → 409. `make vet test lint` green.

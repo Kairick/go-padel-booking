@@ -51,8 +51,10 @@ type fakeCatalog struct {
 	mineErr error
 	mineNow time.Time
 
-	got    store.UserBooking // what GetUserBooking returns, see payments_test.go
-	gotErr error
+	got     store.UserBooking // what GetUserBooking returns, see payments_test.go
+	gotErr  error
+	saved   []string // "booking id url", what SavePaymentPage was given
+	saveErr error
 
 	cancelled  store.UserBooking // what CancelBooking returns
 	cancelErr  error
