@@ -647,3 +647,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. Why 200 for an expired booking, though we could not confirm it? (where to look: `internal/httpapi/webhook.go:59`)
    - [owner] Probably the worker has already handled it.
    - [agent] No. The worker has only expired the booking, nobody has handled the money. 200 means "received, do not send again": the booking stays expired however many times the event comes. 500 is for what may pass by itself, like a database that is down. For later review.
+
+## 2026-12-29 — Task 4-6a: a late payment gives the court back
+
+1. Anna paid for courts 1 and 2, but her hold has expired. Boris holds court 2 for this time, court 1 is free. What does Anna get, and who decides: our code or the database? (where to look: `internal/store/bookings.go:482-492`)
+   - [owner] The database decides, Anna will see only court 1.
+   - [agent] Right about the database. Wrong about the court: Anna gets nothing, all or none. The status belongs to the whole booking, one `UPDATE` moves both courts, and if one is refused, the whole `UPDATE` is undone. Then all the money goes back. For later review.
+2. The booking cannot be given back, we write "refund it" and answer Stripe 200. Why not 500, Anna has a problem? (where to look: `internal/httpapi/webhook.go:55-67`)
+   - [owner] Otherwise Stripe sends one more webhook, and we do not need it.
+   - [agent] Right (the weak spot of 4-5). We do not need it because a repeat changes nothing: the refund is our work, not Stripe's.
+3. A late payment of Anna and a new booking of Boris for the same courts come together. What can happen if Anna locks 1 → 2 and Boris 2 → 1? (where to look: `internal/store/bookings.go:88-96`, `:452-457`)
+   - [owner] A deadlock.
+   - [agent] Right. PostgreSQL notices it in about a second and stops one of the two with an error. With one order for everybody the second one just waits.
