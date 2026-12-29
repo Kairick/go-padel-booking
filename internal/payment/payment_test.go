@@ -116,12 +116,14 @@ func TestClosePage(t *testing.T) {
 		name       string
 		code       int    // the answer to expire
 		status     string // of the page, if we ask
+		payment    string // its payment_status
 		want       error
 		wantFailed bool
 	}{
 		{name: "open", code: 200},
 		{name: "closed before", code: 400, status: "expired"},
-		{name: "paid", code: 400, status: "complete", want: ErrPaid, wantFailed: true},
+		{name: "paid", code: 400, status: "complete", payment: "paid", want: ErrPaid, wantFailed: true},
+		{name: "complete, the money has not come", code: 400, status: "complete", payment: "unpaid", wantFailed: true},
 		{name: "refused for another reason", code: 400, status: "open", wantFailed: true},
 		{name: "Stripe is down", code: 500, status: "expired", wantFailed: true}, // the status is not asked
 	}
@@ -133,7 +135,7 @@ func TestClosePage(t *testing.T) {
 					w.WriteHeader(tt.code)
 					_, _ = w.Write([]byte(bodies[tt.code]))
 				case "GET /v1/checkout/sessions/cs_1":
-					_, _ = w.Write([]byte(`{"id":"cs_1","status":"` + tt.status + `"}`))
+					_, _ = w.Write([]byte(`{"id":"cs_1","status":"` + tt.status + `","payment_status":"` + tt.payment + `"}`))
 				default:
 					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 				}
