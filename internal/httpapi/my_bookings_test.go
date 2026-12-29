@@ -135,6 +135,13 @@ func TestCancelBooking(t *testing.T) {
 	if rec.Code != http.StatusOK || rec.Body.String() != want {
 		t.Errorf("got %d %s\nwant 200 %s", rec.Code, rec.Body, want)
 	}
+	for _, refund := range []string{store.RefundPending, store.RefundDone} {
+		paid := &fakeCatalog{cancelled: cat.cancelled}
+		paid.cancelled.Refund = refund
+		if rec, _ := postCancel(paid, "15", "42"); !strings.HasSuffix(rec.Body.String(), `"price":null,"refund":"`+refund+`"}`+"\n") {
+			t.Errorf("refund %s: got %s", refund, rec.Body)
+		}
+	}
 	// Only bookings that start an hour from now or later.
 	if cat.cancelArgs != "42/15" || !cat.cancelFrom.Equal(myNow.Add(time.Hour)) {
 		t.Errorf("asked to cancel %s starting from %v", cat.cancelArgs, cat.cancelFrom)

@@ -31,6 +31,9 @@ type myBookingJSON struct {
 	End       time.Time   `json:"end"`
 	Price     *moneyJSON  `json:"price"` // as in the answer to POST, and so is held_until
 	HeldUntil *time.Time  `json:"held_until,omitempty"`
+	// "pending" or "done", only for a cancelled booking that was paid, so only in the
+	// answer to the cancel: GET /bookings has no cancelled ones (owner's choice, task 4-7).
+	Refund string `json:"refund,omitempty"`
 }
 
 type clubJSON struct {
@@ -88,6 +91,7 @@ func toMyBooking(b store.UserBooking) myBookingJSON {
 		Price:  toMoney(b.Price),
 
 		HeldUntil: heldUntil(b.Status, b.HeldUntil, b.Location),
+		Refund:    b.Refund,
 	}
 }
 

@@ -840,3 +840,18 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Known limits. Stripe remembers a failed answer under the key for about a day, so such a refund may be repeated only after that; it is in the log on every pass. A refund that Stripe accepted and that failed later at the bank is not noticed. Paid, confirmed, cancelled by the customer, and then the event is repeated → refunded; 4-7 makes a refund of every such cancel.
 - [agent] Checks: 15 mutations, one survived (a mark on a booking confirmed at the same moment), a test is added; the migration up, down, up; the model test: a paid booking has either the court or the debt, never both. Real Stripe, test mode, two payments of yesterday, the bookings put into the database by hand: Boris holds one of the two courts → 160 GEL returned; `refunded_at` erased, as after a crash → asked again, still one refund at Stripe; a payment refunded by hand → just marked. `make vet test lint` green.
 - [agent] Codex review of PR #83, three findings. Fixed: closing pages could take the whole 5 seconds of a pass while Stripe hangs, and refunds would never begin; now it has at most 3. Not fixed: (1) the same event twice at the same moment, one of them confirms the booking, the other still writes "refund needed" to the log: only the log is wrong, the database has no debt. (2) `migrate down` drops the columns together with unpaid debts: we have no production, but such a rollback must never be done there without paying the debts first.
+
+## 2026-12-29 — Task 4-7 brief: cancel and refund
+
+- [agent] Options. How much to return: A everything; B by the time left before the game. Where to show the refund: A only in the answer to the cancel; B in `GET /bookings` too. A booking made less than an hour before its start: A cannot be cancelled, as now; B can, for 10 minutes. Recommended A, B, A.
+- [owner] Chose A, A, A. Why: refunds are not needed among the ordinary bookings.
+- [owner] Question: why is it `pending` after the cancel? [agent] The cancel only writes down the debt and answers at once; the worker goes to Stripe within 10 seconds.
+
+## 2026-12-29 — Task 4-7: cancelling a paid booking returns the money (issue #84)
+
+- [agent] The status `cancelled` and the debt (`refund_needed_at`) are written by one `UPDATE`: there is no moment when one exists without the other. The rest is done by the worker of 4-6b. A hold, and a booking confirmed before payments existed (no page), are cancelled without a debt.
+- [agent] The answer to the cancel has `refund`: `pending` or `done`. A repeat of the cancel shows the current state. `GET /bookings` is not changed: it has no cancelled bookings.
+- [agent] A payment and a cancel at the same moment: in either order the booking is cancelled with a debt (a parallel test). The model test cancels paid bookings too.
+- [agent] Known: the event of a payment, repeated after an ordinary cancel, writes "paid too late, refund needed" to the log; there is no second refund.
+- [agent] Checks: 7 mutations, each fails a test; `make vet test lint` green. Real Stripe, test mode, the payment made by `stripe trigger`, the bookings put into the database by hand: the event → `confirmed`; cancelled with `curl` → `pending`; the worker refunded it in 10 seconds; the cancel again → `done`; the event again → still one refund; a hold cancelled → no `refund`.
+- [agent] Codex review of PR #85, one finding, fixed: a broken refund mark made the test panic instead of failing with a message.

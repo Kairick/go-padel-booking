@@ -671,3 +671,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. The database went down while we were writing the debt. What does the webhook answer, and why not 200? (where to look: `internal/store/bookings.go:464-469`, `internal/httpapi/webhook.go`)
    - [owner] Probably 500, to get the event again later and write everything correctly.
    - [agent] Right.
+
+## 2026-12-29 — Task 4-7: the refund on a cancel
+
+1. Why are the status and the debt written by one `UPDATE`, not two in a row? What happens to Anna if the service crashes between the two? (where to look: `internal/store/bookings.go:567-580`)
+   - [owner] The status may change and the time not. Then, probably, there will be no second request of this kind when the database is up again, the worker will not take the task and will not return the money.
+   - [agent] Right. The worker looks only at `refund_needed_at`, and it is empty. A second cancel does not help: the booking is `cancelled` already, the `UPDATE` does not touch it.
+2. Anna cancelled a paid booking, and Stripe is down at this moment. What does she see in the answer, and what happens to the money? (where to look: `internal/store/bookings.go:575`, `internal/worker/worker.go:136-152`)
+   - [owner] The status will be `pending` until Stripe is up.
+   - [agent] Right, with one detail: `pending` is the field `refund`, the status of the booking is `cancelled` at once and the court is free. The worker tries again on its next passes and returns the money when Stripe is up.
+3. The court became free after we wrote down the debt to Anna. Why can she not get the court too? (where to look: `internal/store/bookings.go:539-544`)
+   - [owner] Did not understand the question: what "wrote down the debt" means and which court; do we lend money?
+   - [agent] The word was bad: the debt is ours, we owe Anna her money (`refund_needed_at` is filled). The answer: the worker may have returned the money already, and with the court she would play for free. For later review, without the word "debt".
