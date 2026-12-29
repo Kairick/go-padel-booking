@@ -825,3 +825,17 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Codex review of PR #81, four findings. Fixed: (1) the worker took a `complete` page for a paid one without looking at `payment_status`; (2) a customer cancels a booking that has just expired, and a late payment then confirms it, see below. Not fixed: (3) "refund it" is in the log, then the courts become free, and the worker confirms the same booking: the decision becomes final with the mark in 4-6b, nobody refunds before that. (4) The start of the game is compared with a time taken up to a few seconds earlier: harmless.
 - [owner] About cancelling an expired booking: not a matter of principle, the main thing is that the customer gets the money back; whatever happened first counts. [agent] So cancelling an `expired` booking now makes it `cancelled`, and a late payment does not bring it back. This changes the decision of 4-1 (it stayed `expired`) and its test `TestHoldExpires`.
 - [agent] A cancel and a late payment at the same moment: `confirmExpired` checks the status again inside the `UPDATE`. 3 more mutations, each fails a test. Real service: an expired booking with a paid page, cancelled with `curl` → 200 `cancelled`; the worker found the payment → "refund it", still `cancelled`.
+
+## 2026-12-29 — Task 4-6b brief: who returns the money
+
+- [agent] A queue in the database: the webhook or the worker writes down the debt, the worker pays it. Options, where the mark is: A two columns in `bookings`; B a table `refunds`. When the customer sees it: A now; B in 4-7. Recommended A and B.
+- [agent → owner] Accepted A and B: no new table, new columns; the API goes to 4-7.
+
+## 2026-12-29 — Task 4-6b: the worker refunds (issue #82)
+
+- [agent] Migration 000011: `refund_needed_at` (we owe the money) and `refunded_at` (Stripe has accepted the refund). `ConfirmBooking` sets the first one itself whenever it answers `ErrLost`; if it cannot, the error is not `ErrLost`, the webhook answers 500 and Stripe sends the event again.
+- [agent] The mark is final: a marked booking is never confirmed, also when its courts become free. This closes the finding of Codex in PR #81.
+- [agent] The worker makes up to 3 refunds a pass, Stripe first, `refunded_at` second. A repeat is safe: the idempotency key, and Stripe never returns more than was paid (`charge_already_refunded` means done). In random order, so that refunds that always fail do not keep the others out.
+- [agent] A payment for an unknown booking still needs a person, "refund it by hand" in the log: there is no booking to write the debt in.
+- [agent] Known limits. Stripe remembers a failed answer under the key for about a day, so such a refund may be repeated only after that; it is in the log on every pass. A refund that Stripe accepted and that failed later at the bank is not noticed. Paid, confirmed, cancelled by the customer, and then the event is repeated → refunded; 4-7 makes a refund of every such cancel.
+- [agent] Checks: 15 mutations, one survived (a mark on a booking confirmed at the same moment), a test is added; the migration up, down, up; the model test: a paid booking has either the court or the debt, never both. Real Stripe, test mode, two payments of yesterday, the bookings put into the database by hand: Boris holds one of the two courts → 160 GEL returned; `refunded_at` erased, as after a crash → asked again, still one refund at Stripe; a payment refunded by hand → just marked. `make vet test lint` green.

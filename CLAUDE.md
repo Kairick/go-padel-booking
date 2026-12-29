@@ -129,7 +129,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
 - That a booking is paid we learn only from Stripe: `POST /stripe/webhook`, signed; `held` → `confirmed` in the request itself, a repeated event
   is recognised by the status, no table of events, owner's decision (journal 2026-12-28, 4-5)
 - Paid too late: an `expired` booking gets its courts back if they are free and the game has not started (`ConfirmBooking`, called by the
-  webhook and by the worker), otherwise a refund, made by the worker from a mark in the database (4-6b), owner's decision (journal 2026-12-29, 4-6)
+  webhook and by the worker), otherwise a refund: `ConfirmBooking` sets `bookings.refund_needed_at`, final, the worker refunds and sets `refunded_at`; no table of refunds,
+  owner's decision (journal 2026-12-29, 4-6)
 - Cancelling: `POST /bookings/{id}/cancel`, a hold at any time, a confirmed booking up to 1 hour before the start (`availability.CancelBefore`), final (journal 2026-12-25, 2-7)
 - Several courts: `court_ids` in `POST`, all or none, no limit on their number (3-1, 3-2b). A person always chooses the courts:
   no "any N free courts" mode, owner's decision (journal 2026-12-25, stage 3 closed)

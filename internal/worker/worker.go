@@ -24,17 +24,23 @@ const passTimeout = 5 * time.Second
 // about 0.3 seconds. The rest wait for the next pass.
 const pagesPerPass = 10
 
+// refundsPerPass is how many refunds one pass makes at most: two calls to Stripe each.
+const refundsPerPass = 3
+
 // Bookings is what the worker needs from the database.
 type Bookings interface {
 	ExpireOverdueHolds(ctx context.Context, now time.Time) (int64, error)
 	PagesToClose(ctx context.Context, heldAfter time.Time, limit int) ([]store.LostPage, error)
 	MarkPageClosed(ctx context.Context, bookingID int64, now time.Time) error
 	ConfirmBooking(ctx context.Context, id int64, pageID string, now time.Time) error
+	RefundsNeeded(ctx context.Context, limit int) ([]store.LostPage, error)
+	MarkRefunded(ctx context.Context, bookingID int64, now time.Time) error
 }
 
-// Pages closes payment pages.
+// Pages closes payment pages and returns the money paid on them.
 type Pages interface {
 	ClosePage(ctx context.Context, id string) error
+	Refund(ctx context.Context, pageID string) error
 }
 
 // Run makes one pass per tick and returns when ctx is cancelled: start it in its own
@@ -78,6 +84,7 @@ func pass(logger *slog.Logger, db Bookings, pages Pages, now time.Time) {
 	}
 	if pages != nil {
 		closePages(ctx, logger, db, pages, now)
+		refund(ctx, logger, db, pages, now) // also what closePages has just marked
 	}
 }
 
@@ -97,16 +104,15 @@ func closePages(ctx context.Context, logger *slog.Logger, db Bookings, pages Pag
 		case errors.Is(err, payment.ErrPaid):
 			// We know about the payment before the webhook does, or it has never come.
 			err := db.ConfirmBooking(ctx, p.BookingID, p.PageID, now)
-			if err == nil { // it has marked the page too
+			switch {
+			case err == nil:
 				logger.Info("worker: paid late, the booking is confirmed", "booking", p.BookingID)
-				continue
-			}
-			if !errors.Is(err, store.ErrLost) {
+			case errors.Is(err, store.ErrLost):
+				logger.Warn("worker: a lost booking is paid, refund needed", "booking", p.BookingID)
+			default:
 				logger.Error("worker: confirm a late payment", "booking", p.BookingID, "err", err)
-				continue
 			}
-			// The money is taken and the court is lost. For now a person must see it (task 4-6b).
-			logger.Error("worker: a lost booking is paid, refund it", "booking", p.BookingID, "page", p.PageID)
+			continue // ConfirmBooking marks the page itself
 		case err != nil:
 			logger.Error("worker: close page", "booking", p.BookingID, "err", err)
 			continue // this one stays for the next pass, the others are tried now
@@ -116,5 +122,26 @@ func closePages(ctx context.Context, logger *slog.Logger, db Bookings, pages Pag
 		if err := db.MarkPageClosed(ctx, p.BookingID, now); err != nil {
 			logger.Error("worker: close page", "booking", p.BookingID, "err", err)
 		}
+	}
+}
+
+// refund returns the money for lost bookings. First Stripe, then our mark, as in
+// closePages: a refund asked for twice is made once, a forgotten one is never made.
+func refund(ctx context.Context, logger *slog.Logger, db Bookings, pages Pages, now time.Time) {
+	needed, err := db.RefundsNeeded(ctx, refundsPerPass)
+	if err != nil {
+		logger.Error("worker: refunds needed", "err", err)
+		return
+	}
+	for _, p := range needed {
+		err := pages.Refund(ctx, p.PageID)
+		if err == nil {
+			err = db.MarkRefunded(ctx, p.BookingID, now)
+		}
+		if err != nil { // stays for the next pass
+			logger.Error("worker: refund", "booking", p.BookingID, "err", err)
+			continue
+		}
+		logger.Info("worker: refunded", "booking", p.BookingID)
 	}
 }

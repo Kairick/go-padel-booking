@@ -19,6 +19,10 @@ type fakeHolds struct {
 	marked  []int64
 	confirm map[string]error // what ConfirmBooking returns, by page
 
+	refunds  []store.LostPage // what RefundsNeeded returns
+	refunded []int64
+	markErr  error // what MarkRefunded returns
+
 	passes []func() (int64, error) // what each call does, in turn
 	calls  int
 	t      *testing.T
@@ -113,10 +117,32 @@ func (f *fakeHolds) ConfirmBooking(_ context.Context, id int64, pageID string, n
 	return f.confirm[pageID]
 }
 
+func (f *fakeHolds) RefundsNeeded(_ context.Context, limit int) ([]store.LostPage, error) {
+	if limit != refundsPerPass {
+		f.t.Errorf("asked for %d refunds, want %d", limit, refundsPerPass)
+	}
+	return f.refunds, nil
+}
+
+func (f *fakeHolds) MarkRefunded(_ context.Context, bookingID int64, now time.Time) error {
+	if !now.Equal(clock) {
+		f.t.Errorf("refunded at %v, want %v", now, clock)
+	}
+	f.refunded = append(f.refunded, bookingID)
+	return f.markErr
+}
+
 type fakePages struct {
 	t      *testing.T
 	errs   map[string]error
 	closed []string
+}
+
+func (f *fakePages) Refund(ctx context.Context, id string) error {
+	if _, ok := ctx.Deadline(); !ok {
+		f.t.Error("Stripe is called without a deadline")
+	}
+	return f.errs[id]
 }
 
 func (f *fakePages) ClosePage(ctx context.Context, id string) error {
@@ -128,8 +154,8 @@ func (f *fakePages) ClosePage(ctx context.Context, id string) error {
 }
 
 // A page that Stripe failed to close is not marked and does not stop the others. A
-// paid one is confirmed if it can be; if not, it is marked, or it would be reported
-// every 10 seconds, but loudly. The database failed to confirm: tried again.
+// paid one goes to ConfirmBooking, which marks it itself, unless the database has
+// failed: then it is tried again.
 func TestClosePages(t *testing.T) {
 	db := &fakeHolds{t: t, passes: []func() (int64, error){func() (int64, error) { return 0, nil }},
 		lost: []store.LostPage{{BookingID: 1, PageID: "cs_down"}, {BookingID: 2, PageID: "cs_paid"}, {BookingID: 3, PageID: "cs_open"},
@@ -143,17 +169,34 @@ func TestClosePages(t *testing.T) {
 	if want := []string{"cs_down", "cs_paid", "cs_open", "cs_late", "cs_unsure"}; !slices.Equal(pages.closed, want) {
 		t.Errorf("closed %q, want %q", pages.closed, want)
 	}
-	if !slices.Equal(db.marked, []int64{2, 3}) {
-		t.Errorf("marked %v, want 2 and 3", db.marked)
+	if !slices.Equal(db.marked, []int64{3}) {
+		t.Errorf("marked %v, want 3", db.marked)
 	}
 	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
-	want := []string{"stripe is down", "refund it", "payment page closed", "paid late", "database is down"}
+	want := []string{"stripe is down", "level=WARN msg=\"worker: a lost booking is paid, refund needed", "payment page closed", "paid late", "database is down"}
 	if len(lines) != len(want) {
 		t.Fatalf("%d lines in the log, want %d:\n%s", len(lines), len(want), logs.String())
 	}
 	for i, w := range want {
-		if !strings.Contains(lines[i], w) || strings.Contains(lines[i], "level=ERROR") != (i < 2 || i == 4) {
+		if !strings.Contains(lines[i], w) || strings.Contains(lines[i], "level=ERROR") != (i == 0 || i == 4) {
 			t.Errorf("line %d: %s, want %q", i, lines[i], w)
+		}
+	}
+}
+
+// Marked as refunded only after Stripe has agreed; a failed refund does not stop the others.
+func TestRefund(t *testing.T) {
+	for _, markErr := range []error{nil, errors.New("database is down")} {
+		db := &fakeHolds{t: t, passes: []func() (int64, error){func() (int64, error) { return 0, nil }},
+			refunds: []store.LostPage{{BookingID: 1, PageID: "cs_down"}, {BookingID: 2, PageID: "cs_ok"}}, markErr: markErr}
+		pages := &fakePages{t: t, errs: map[string]error{"cs_down": errors.New("stripe is down")}}
+		var logs bytes.Buffer
+		pass(slog.New(slog.NewTextHandler(&logs, nil)), db, pages, clock)
+		if !slices.Equal(db.refunded, []int64{2}) {
+			t.Errorf("marked %v, want 2", db.refunded)
+		}
+		if !strings.Contains(logs.String(), "stripe is down") || strings.Contains(logs.String(), "worker: refunded") != (markErr == nil) {
+			t.Errorf("mark error %v, log:\n%s", markErr, logs.String())
 		}
 	}
 }
