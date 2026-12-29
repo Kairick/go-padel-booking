@@ -65,16 +65,17 @@ func TestHoldExpires(t *testing.T) {
 	if _, err := testStore.CreateBooking(ctx, want, at(9, 15)); err != nil {
 		t.Fatalf("after the end: %v", err)
 	}
-	expired := updatedAt(t, id, StatusExpired) // on both courts
+	updatedAt(t, id, StatusExpired) // on both courts
 	// Overdue too, but not in the way.
 	updatedAt(t, otherTime, StatusHeld)
 	updatedAt(t, otherCourt, StatusHeld)
 
-	// Nothing to cancel any more; the answer says why.
+	// The customer refuses an expired booking: a late payment must not bring it back.
 	b, err := testStore.CancelBooking(ctx, anna, id, at(9, 0))
-	if err != nil || b.Status != StatusExpired || !updatedAt(t, id, StatusExpired).Equal(expired) {
-		t.Errorf("cancel an expired hold: got %+v, %v, want it unchanged", b, err)
+	if err != nil || b.Status != StatusCancelled {
+		t.Errorf("cancel an expired hold: got %+v, %v, want cancelled", b, err)
 	}
+	updatedAt(t, id, StatusCancelled) // on both courts
 	// A hold can be cancelled also when it is too late for a paid booking.
 	if b, err := testStore.CancelBooking(ctx, anna, otherTime, at(20, 0)); err != nil || b.Status != StatusCancelled {
 		t.Errorf("cancel a hold: got %+v, %v", b, err)
@@ -312,7 +313,7 @@ func TestHoldsAgainstModel(t *testing.T) {
 				}
 			case len(model) > 0:
 				e := rapid.SampledFrom(model).Draw(rt, "booking")
-				if op == "cancel" && alive(e) {
+				if op == "cancel" { // also an expired one, and also twice
 					if _, err := testStore.CancelBooking(ctx, user, e.id, now); err != nil {
 						rt.Fatal(err)
 					}

@@ -164,3 +164,33 @@ func TestParallelLatePayment(t *testing.T) {
 		}
 	}
 }
+
+// The customer cancels the expired booking while its late payment is being handled: the
+// payment has read "expired", but must not confirm what is cancelled by then.
+func TestCancelDuringLatePayment(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	club := insertClub(t, "Late cancel", "Asia/Tbilisi", "08:00", "22:00")
+	court, user := insertCourt(t, club, "Court 1"), insertUser(t, "Anna")
+	id := lateBooking(t, user, club, 10, 11, court)
+	tx, err := testStore.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE bookings SET status = 'cancelled' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	var paid error
+	var wg sync.WaitGroup
+	wg.Go(func() { paid = testStore.ConfirmBooking(ctx, id, "cs_1", at(7, 20)) })
+	waitBlockedBy(ctx, t, tx)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if !errors.Is(paid, ErrLost) {
+		t.Errorf("got %v, want ErrLost", paid)
+	}
+	updatedAt(t, id, StatusCancelled)
+}

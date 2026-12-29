@@ -483,13 +483,18 @@ func (s *Store) confirmExpired(ctx context.Context, id int64, pageID string, now
 		return err
 	}
 	// Are the courts free? Not asked: booking_courts_no_overlap refuses if they are not.
-	_, err = tx.Exec(ctx,
-		`UPDATE bookings SET status = 'confirmed', payment_page_closed_at = $2, updated_at = now() WHERE id = $1`, id, now)
+	// The status is checked again: the customer may have cancelled since we read it.
+	tag, err := tx.Exec(ctx,
+		`UPDATE bookings SET status = 'confirmed', payment_page_closed_at = $2, updated_at = now()
+		 WHERE id = $1 AND status = 'expired'`, id, now)
 	if err = bookingError(err); errors.Is(err, ErrTimeTaken) {
 		return fmt.Errorf("%w: %w", ErrLost, err)
 	}
 	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("cancelled just now: %w", ErrLost)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit: %w", err)
@@ -499,7 +504,8 @@ func (s *Store) confirmExpired(ctx context.Context, id int64, pageID string, now
 
 // CancelBooking cancels the user's booking if it starts at startsFrom or later,
 // and returns it. A hold is cancelled whenever it starts: nobody has paid yet.
-// Already cancelled or expired: returned as it is, nothing changes. Errors:
+// An expired one is cancelled too: if its payment comes late, the customer gets the money
+// back, not the court. Already cancelled: returned as it is, nothing changes. Errors:
 // ErrTooLate; ErrUnknownUser; ErrNotFound if the user has no such booking
 // (somebody else's is not told apart from a missing one).
 func (s *Store) CancelBooking(ctx context.Context, userID, id int64, startsFrom time.Time) (UserBooking, error) {
@@ -508,7 +514,7 @@ func (s *Store) CancelBooking(ctx context.Context, userID, id int64, startsFrom 
 	// from the foreign key (ON UPDATE CASCADE) and are free at once.
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE bookings b SET status = 'cancelled', updated_at = now()
-		 WHERE b.id = $1 AND b.user_id = $2 AND (b.status = 'held' OR b.status = 'confirmed'
+		 WHERE b.id = $1 AND b.user_id = $2 AND (b.status IN ('held', 'expired') OR b.status = 'confirmed'
 		   AND NOT EXISTS (SELECT 1 FROM booking_courts bc WHERE bc.booking_id = b.id AND bc.starts_at < $3))`,
 		id, userID, startsFrom)
 	if err != nil {
@@ -520,7 +526,7 @@ func (s *Store) CancelBooking(ctx context.Context, userID, id int64, startsFrom 
 		return UserBooking{}, fmt.Errorf("cancel booking: %w", err)
 	}
 	// Nothing changed: it was over before (fine) or it is too late.
-	if tag.RowsAffected() == 0 && b.Status != StatusCancelled && b.Status != StatusExpired {
+	if tag.RowsAffected() == 0 && b.Status != StatusCancelled {
 		return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, ErrTooLate)
 	}
 	return b, nil
