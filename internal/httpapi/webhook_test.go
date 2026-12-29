@@ -45,8 +45,8 @@ func TestStripeWebhook(t *testing.T) {
 		{"no secret", &fakePayments{eventErr: payment.ErrNoSecret}, nil, body, 503, false, "level=ERROR"},
 		{"too big", &fakePayments{}, nil, strings.Repeat("x", maxEventSize+1), 400, false, ""},
 		// 200: Stripe would only repeat what cannot be done.
-		{"lost", &fakePayments{}, store.ErrLost, body, 200, true, "refund it"},
-		{"unknown booking", &fakePayments{}, store.ErrNotFound, body, 200, true, "refund it"},
+		{"lost", &fakePayments{}, store.ErrLost, body, 200, true, "refund needed"},
+		{"unknown booking", &fakePayments{}, store.ErrNotFound, body, 200, true, "refund it by hand"},
 		// 500: Stripe sends it again, and by then the database may be back.
 		{"database is down", &fakePayments{}, errors.New("secret"), body, 500, true, "level=ERROR"},
 	}

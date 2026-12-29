@@ -385,6 +385,32 @@ func (s *Store) SavePaymentPage(ctx context.Context, bookingID int64, page Payme
 	return nil
 }
 
+// RefundsNeeded returns at most limit paid pages whose money must be returned.
+func (s *Store) RefundsNeeded(ctx context.Context, limit int) ([]LostPage, error) {
+	// In random order: refunds that always fail must not keep the others out for good.
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, payment_page_id FROM bookings
+		 WHERE refund_needed_at IS NOT NULL AND refunded_at IS NULL
+		 ORDER BY random() LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("refunds needed: %w", err)
+	}
+	pages, err := pgx.CollectRows(rows, pgx.RowToStructByPos[LostPage])
+	if err != nil {
+		return nil, fmt.Errorf("refunds needed: %w", err)
+	}
+	return pages, nil
+}
+
+// MarkRefunded remembers that Stripe has accepted the refund.
+func (s *Store) MarkRefunded(ctx context.Context, bookingID int64, now time.Time) error {
+	_, err := s.pool.Exec(ctx, `UPDATE bookings SET refunded_at = $2, updated_at = now() WHERE id = $1`, bookingID, now)
+	if err != nil {
+		return fmt.Errorf("mark booking %d refunded: %w", bookingID, err)
+	}
+	return nil
+}
+
 // LostPage is the payment page of a booking that is expired or cancelled.
 type LostPage struct {
 	BookingID int64
@@ -421,8 +447,8 @@ func (s *Store) MarkPageClosed(ctx context.Context, bookingID int64, now time.Ti
 
 // ConfirmBooking confirms the booking that was paid on this page: a held one, or an
 // expired one if its courts are still free and it has not started. Confirmed before: nothing
-// changes, Stripe may send one message twice. Errors: ErrLost: the money must be returned;
-// ErrNotFound if there is no such booking with this page.
+// changes, Stripe may send one message twice. Errors: ErrLost: the booking is marked, and
+// the worker will return the money; ErrNotFound if there is no such booking with this page.
 func (s *Store) ConfirmBooking(ctx context.Context, id int64, pageID string, now time.Time) error {
 	// A hold that is overdue but still held is confirmed too: its courts are not given to
 	// anybody yet. The page is paid, so the worker has nothing to close.
@@ -435,8 +461,28 @@ func (s *Store) ConfirmBooking(ctx context.Context, id int64, pageID string, now
 	if tag.RowsAffected() == 1 {
 		return nil
 	}
-	if err := s.confirmExpired(ctx, id, pageID, now); err != nil {
+	err = s.confirmExpired(ctx, id, pageID, now)
+	if errors.Is(err, ErrLost) {
+		if markErr := s.markRefundNeeded(ctx, id, now); markErr != nil {
+			err = markErr // not ErrLost: the debt is not written down, so the caller must try again
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("confirm booking %d, page %s: %w", id, pageID, err)
+	}
+	return nil
+}
+
+// markRefundNeeded writes down that the money for a lost booking must be returned. The
+// first mark stays. The page is paid, so the worker has nothing to close.
+func (s *Store) markRefundNeeded(ctx context.Context, id int64, now time.Time) error {
+	// The status is checked again: the same event, sent twice, may have confirmed the
+	// booking since. confirmExpired checks the mark in the same way, so it is never both.
+	_, err := s.pool.Exec(ctx,
+		`UPDATE bookings SET refund_needed_at = $2, payment_page_closed_at = $2, updated_at = now()
+		 WHERE id = $1 AND status IN ('expired', 'cancelled') AND refund_needed_at IS NULL`, id, now)
+	if err != nil {
+		return fmt.Errorf("mark refund needed: %w", err)
 	}
 	return nil
 }
@@ -483,10 +529,11 @@ func (s *Store) confirmExpired(ctx context.Context, id int64, pageID string, now
 		return err
 	}
 	// Are the courts free? Not asked: booking_courts_no_overlap refuses if they are not.
-	// The status is checked again: the customer may have cancelled since we read it.
+	// The status is checked again: the customer may have cancelled since we read it. A
+	// booking marked for a refund stays lost, or the customer gets both the court and the money.
 	tag, err := tx.Exec(ctx,
 		`UPDATE bookings SET status = 'confirmed', payment_page_closed_at = $2, updated_at = now()
-		 WHERE id = $1 AND status = 'expired'`, id, now)
+		 WHERE id = $1 AND status = 'expired' AND refund_needed_at IS NULL`, id, now)
 	if err = bookingError(err); errors.Is(err, ErrTimeTaken) {
 		return fmt.Errorf("%w: %w", ErrLost, err)
 	}
@@ -494,7 +541,7 @@ func (s *Store) confirmExpired(ctx context.Context, id int64, pageID string, now
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("cancelled just now: %w", ErrLost)
+		return fmt.Errorf("cancelled just now or to be refunded: %w", ErrLost)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit: %w", err)

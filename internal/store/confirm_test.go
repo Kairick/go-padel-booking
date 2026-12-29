@@ -143,6 +143,10 @@ func TestParallelLatePayment(t *testing.T) {
 			}
 		}
 		wg.Wait()
+		// The court or the money, never both and never neither.
+		if needed, _ := refundState(t, id); (needed == nil) != (paid[0] == nil) {
+			t.Errorf("round %d: paid %v, refund needed at %v", round, paid[0], needed)
+		}
 		winners := 0
 		for _, err := range booked {
 			if err == nil {

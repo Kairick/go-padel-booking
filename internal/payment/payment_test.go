@@ -148,3 +148,45 @@ func TestClosePage(t *testing.T) {
 		})
 	}
 }
+
+func TestRefund(t *testing.T) {
+	const paid = `{"id":"cs_1","payment_intent":"pi_1"}`
+	tests := []struct {
+		name, page string
+		code       int // the answer to the refund; 0: must not be asked for
+		refund     string
+		failed     bool
+	}{
+		{"refunded", paid, 200, `{"id":"re_1","status":"succeeded"}`, false},
+		{"on its way", paid, 200, `{"id":"re_1","status":"pending"}`, false},
+		{"refunded before", paid, 400, `{"error":{"type":"invalid_request_error","code":"charge_already_refunded"}}`, false},
+		{"failed", paid, 200, `{"id":"re_1","status":"failed"}`, true},
+		{"canceled", paid, 200, `{"id":"re_1","status":"canceled"}`, true},
+		{"refused", paid, 400, `{"error":{"type":"invalid_request_error","code":"balance_insufficient"}}`, true},
+		{"nothing paid", `{"id":"cs_1","payment_intent":null}`, 0, "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /v1/checkout/sessions/cs_1":
+					_, _ = w.Write([]byte(tt.page))
+				case "POST /v1/refunds":
+					_ = r.ParseForm()
+					// Only the payment: with no sum Stripe returns everything.
+					if got := r.PostForm.Encode(); tt.code == 0 || got != "payment_intent=pi_1" || r.Header.Get("Idempotency-Key") != "refund-cs_1" {
+						t.Errorf("asked for %q, key %q", got, r.Header.Get("Idempotency-Key"))
+					}
+					w.WriteHeader(max(tt.code, 200))
+					_, _ = w.Write([]byte(tt.refund))
+				default:
+					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			if err := newStripe("sk_test_1", srv.URL).Refund(context.Background(), "cs_1"); (err != nil) != tt.failed {
+				t.Errorf("got %v, want an error: %v", err, tt.failed)
+			}
+		})
+	}
+}

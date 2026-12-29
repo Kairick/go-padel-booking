@@ -127,3 +127,31 @@ func (s *Stripe) ClosePage(ctx context.Context, id string) error {
 	}
 	return fmt.Errorf("close payment page %s: %w", id, err)
 }
+
+// Refund returns all the money paid on the page. Refunded before is fine too, so it is
+// safe to repeat. As in CreatePage, ctx must have a deadline.
+func (s *Stripe) Refund(ctx context.Context, pageID string) error {
+	// Stripe refunds a payment, not a page: ask which payment was made on it.
+	page, err := s.client.V1CheckoutSessions.Retrieve(ctx, pageID, nil)
+	if err != nil {
+		return fmt.Errorf("refund page %s: %w", pageID, err)
+	}
+	if page.PaymentIntent == nil {
+		return fmt.Errorf("refund page %s: nothing is paid on it", pageID)
+	}
+	// No sum: everything is returned.
+	params := &stripe.RefundCreateParams{PaymentIntent: stripe.String(page.PaymentIntent.ID)}
+	params.SetIdempotencyKey("refund-" + pageID)
+	refund, err := s.client.V1Refunds.Create(ctx, params)
+	// Stripe forgets a key after a day or so, but it never returns more than was paid.
+	if e, ok := errors.AsType[*stripe.Error](err); ok && e.Code == stripe.ErrorCodeChargeAlreadyRefunded {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("refund page %s: %w", pageID, err)
+	}
+	if refund.Status == stripe.RefundStatusFailed || refund.Status == stripe.RefundStatusCanceled {
+		return fmt.Errorf("refund page %s: refund %s is %s", pageID, refund.ID, refund.Status)
+	}
+	return nil // succeeded, or pending: Stripe finishes it without us
+}

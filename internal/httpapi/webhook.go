@@ -56,10 +56,12 @@ func stripeWebhook(logger *slog.Logger, db Confirmer, pay Payments, now func() t
 		switch {
 		case err == nil:
 			logger.Info("booking paid", "booking", paid.BookingID)
-		case errors.Is(err, store.ErrLost), errors.Is(err, store.ErrNotFound):
-			// The money is taken and there is no booking. Sending it again will not help, a
-			// person must see it. The refund is task 4-6b.
-			logger.Error("paid without a booking, refund it", "booking", paid.BookingID, "page", paid.PageID, "err", err)
+		case errors.Is(err, store.ErrLost):
+			// Sending it again will not help: the debt is written down, the worker returns the money.
+			logger.Warn("paid too late, refund needed", "booking", paid.BookingID, "err", err)
+		case errors.Is(err, store.ErrNotFound):
+			// There is no booking to write the debt in: a person must see it.
+			logger.Error("paid without a booking, refund it by hand", "booking", paid.BookingID, "page", paid.PageID)
 		default:
 			internalError(w, logger, "stripe webhook", err)
 			return

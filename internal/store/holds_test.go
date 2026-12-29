@@ -267,6 +267,7 @@ func TestHoldsAgainstModel(t *testing.T) {
 		start, end time.Time
 		status     string
 		until      time.Time
+		refund     bool // paid, but lost
 	}
 	ctx := context.Background()
 	user := insertUser(t, "Anna")
@@ -321,8 +322,8 @@ func TestHoldsAgainstModel(t *testing.T) {
 				}
 				if op == "pay" { // also late, and also twice
 					var want error
-					if e.status == StatusCancelled || !alive(e) && !free(e) {
-						want = ErrLost
+					if e.status == StatusCancelled || e.refund || !alive(e) && !free(e) {
+						want, e.refund = ErrLost, true
 					}
 					if err := testStore.ConfirmBooking(ctx, e.id, "cs_1", now); !errors.Is(err, want) {
 						rt.Fatalf("at %v: pay %+v: got %v, want %v", now, e, err, want)
@@ -330,6 +331,12 @@ func TestHoldsAgainstModel(t *testing.T) {
 					if want == nil {
 						e.status = StatusConfirmed
 					}
+				}
+			}
+
+			for _, e := range model {
+				if needed, _ := refundState(t, e.id); (needed != nil) != e.refund {
+					rt.Fatalf("at %v: %+v: refund needed at %v", now, e, needed)
 				}
 			}
 

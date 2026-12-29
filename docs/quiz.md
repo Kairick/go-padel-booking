@@ -659,3 +659,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. A late payment of Anna and a new booking of Boris for the same courts come together. What can happen if Anna locks 1 → 2 and Boris 2 → 1? (where to look: `internal/store/bookings.go:88-96`, `:452-457`)
    - [owner] A deadlock.
    - [agent] Right. PostgreSQL notices it in about a second and stops one of the two with an error. With one order for everybody the second one just waits.
+
+## 2026-12-29 — Task 4-6b: the worker refunds
+
+1. Stripe has returned the money, and the service crashed before `refunded_at` was written. What does the worker do after the restart, and how many times does Anna get the money? (where to look: `internal/worker/worker.go:136-152`, `internal/payment/payment.go:144-149`)
+   - [owner] I think we check in Stripe before returning anything. Anna gets the money once. And there is an idempotency key on the refund.
+   - [agent] Right: once, and because of the key. One correction: we do not check first, we simply ask again. Stripe recognises the key and gives the old answer; if it has forgotten the key, it answers `charge_already_refunded`, and we take it as done.
+2. Boris has court 2, so we wrote down the debt to Anna. Before the refund Boris cancels, and the event about the payment comes again. Does Anna get the courts, and how much money? (where to look: `internal/store/bookings.go:532-536`)
+   - [owner] Did not understand the question: a wild situation, very unlikely.
+   - [agent] The question had too many steps. The answer: no courts, all 160 GEL. The debt is final, or she would get both the courts and the money. For later review, in a simpler form.
+3. The database went down while we were writing the debt. What does the webhook answer, and why not 200? (where to look: `internal/store/bookings.go:464-469`, `internal/httpapi/webhook.go`)
+   - [owner] Probably 500, to get the event again later and write everything correctly.
+   - [agent] Right.
