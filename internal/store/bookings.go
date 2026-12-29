@@ -33,7 +33,8 @@ var ErrBadCourts = errors.New("courts must be given, each of them once")
 // ErrNoPrice means the club has not set its price, so it takes no bookings yet.
 var ErrNoPrice = errors.New("the club has no price")
 
-// ErrLost means the booking is paid, but it was expired or cancelled before that.
+// ErrLost means the booking is paid, but it was cancelled or expired before that and
+// cannot be given back.
 var ErrLost = errors.New("the booking is lost")
 
 // ErrTooLate means the booking starts too soon to be cancelled, or has started.
@@ -418,8 +419,9 @@ func (s *Store) MarkPageClosed(ctx context.Context, bookingID int64, now time.Ti
 	return nil
 }
 
-// ConfirmBooking confirms the held booking that was paid on this page. Confirmed
-// before: nothing changes, Stripe may send one message twice. Errors: ErrLost;
+// ConfirmBooking confirms the booking that was paid on this page: a held one, or an
+// expired one if its courts are still free and it has not started. Confirmed before: nothing
+// changes, Stripe may send one message twice. Errors: ErrLost: the money must be returned;
 // ErrNotFound if there is no such booking with this page.
 func (s *Store) ConfirmBooking(ctx context.Context, id int64, pageID string, now time.Time) error {
 	// A hold that is overdue but still held is confirmed too: its courts are not given to
@@ -433,15 +435,64 @@ func (s *Store) ConfirmBooking(ctx context.Context, id int64, pageID string, now
 	if tag.RowsAffected() == 1 {
 		return nil
 	}
-	var status string // nothing changed: why?
-	err = s.pool.QueryRow(ctx, `SELECT status FROM bookings WHERE id = $1 AND payment_page_id = $2`, id, pageID).Scan(&status)
+	if err := s.confirmExpired(ctx, id, pageID, now); err != nil {
+		return fmt.Errorf("confirm booking %d, page %s: %w", id, pageID, err)
+	}
+	return nil
+}
+
+// confirmExpired is ConfirmBooking for a booking that is not held any more.
+func (s *Store) confirmExpired(ctx context.Context, id int64, pageID string, now time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// The courts are taken again, so everything goes as in CreateBooking: first the
+	// courts are locked, from the smallest id up. Until the end of the transaction nobody
+	// books them, and the same event sent twice waits here.
+	_, err = tx.Exec(ctx,
+		`SELECT id FROM courts WHERE id IN (SELECT court_id FROM booking_courts WHERE booking_id = $1)
+		 ORDER BY id FOR NO KEY UPDATE`, id)
+	if err != nil {
+		return fmt.Errorf("lock courts: %w", err)
+	}
+	var status string
+	var again NewBooking // what is booked again: only the fields that expireHolds needs
+	err = tx.QueryRow(ctx,
+		`SELECT b.status, array_agg(bc.court_id), bc.starts_at, bc.ends_at
+		 FROM bookings b JOIN booking_courts bc ON bc.booking_id = b.id
+		 WHERE b.id = $1 AND b.payment_page_id = $2
+		 GROUP BY b.id, bc.starts_at, bc.ends_at`, id, pageID,
+	).Scan(&status, &again.CourtIDs, &again.Start, &again.End)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return fmt.Errorf("confirm booking %d, page %s: %w", id, pageID, ErrNotFound)
+		return ErrNotFound
 	case err != nil:
-		return fmt.Errorf("confirm booking %d: %w", id, err)
-	case status != StatusConfirmed:
-		return fmt.Errorf("confirm booking %d, %s: %w", id, status, ErrLost)
+		return err
+	case status == StatusConfirmed:
+		return nil
+	case status != StatusExpired: // cancelled: the customer does not want it any more
+		return fmt.Errorf("%s: %w", status, ErrLost)
+	case !again.Start.After(now):
+		return fmt.Errorf("has started: %w", ErrLost)
+	}
+
+	if err := expireHolds(ctx, tx, again, now); err != nil {
+		return err
+	}
+	// Are the courts free? Not asked: booking_courts_no_overlap refuses if they are not.
+	_, err = tx.Exec(ctx,
+		`UPDATE bookings SET status = 'confirmed', payment_page_closed_at = $2, updated_at = now() WHERE id = $1`, id, now)
+	if err = bookingError(err); errors.Is(err, ErrTimeTaken) {
+		return fmt.Errorf("%w: %w", ErrLost, err)
+	}
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
 }

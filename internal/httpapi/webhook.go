@@ -58,7 +58,7 @@ func stripeWebhook(logger *slog.Logger, db Confirmer, pay Payments, now func() t
 			logger.Info("booking paid", "booking", paid.BookingID)
 		case errors.Is(err, store.ErrLost), errors.Is(err, store.ErrNotFound):
 			// The money is taken and there is no booking. Sending it again will not help, a
-			// person must see it. What to do with the money is task 4-6.
+			// person must see it. The refund is task 4-6b.
 			logger.Error("paid without a booking, refund it", "booking", paid.BookingID, "page", paid.PageID, "err", err)
 		default:
 			internalError(w, logger, "stripe webhook", err)

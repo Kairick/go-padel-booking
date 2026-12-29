@@ -277,6 +277,12 @@ func TestHoldsAgainstModel(t *testing.T) {
 		alive := func(e *entry) bool {
 			return e.status == StatusConfirmed || e.status == StatusHeld && e.until.After(now)
 		}
+		free := func(e *entry) bool { // no other booking has its courts
+			return !slices.ContainsFunc(model, func(o *entry) bool {
+				return o != e && alive(o) && request{courts: e.courts, start: e.start, end: e.end}.overlaps(
+					request{courts: o.courts, start: o.start, end: o.end})
+			})
+		}
 		for range rapid.IntRange(1, 25).Draw(rt, "steps") {
 			switch op := rapid.SampledFrom([]string{"book", "book", "wait", "cancel", "pay", "worker"}).Draw(rt, "op"); {
 			case op == "wait":
@@ -292,16 +298,16 @@ func TestHoldsAgainstModel(t *testing.T) {
 					start:  at(start, 0), end: at(start+rapid.IntRange(1, 3).Draw(rt, "hours"), 0),
 					status: StatusHeld, until: now.Add(15 * time.Minute),
 				}
-				free := !slices.ContainsFunc(model, func(o *entry) bool {
-					return alive(o) && request{courts: e.courts, start: e.start, end: e.end}.overlaps(
-						request{courts: o.courts, start: o.start, end: o.end})
-				})
+				free := free(e)
 				made, err := testStore.CreateBooking(ctx, NewBooking{user, uuid.New(), club, e.courts, e.start, e.end}, now)
 				if free && err != nil || !free && !errors.Is(err, ErrTimeTaken) {
 					rt.Fatalf("at %v: book %+v: %v, free in the model: %t", now, e, err, free)
 				}
 				if free {
 					e.id = made.ID
+					if err := testStore.SavePaymentPage(ctx, e.id, PaymentPage{ID: "cs_1", URL: "https://pay"}); err != nil {
+						rt.Fatal(err)
+					}
 					model = append(model, e)
 				}
 			case len(model) > 0:
@@ -312,11 +318,17 @@ func TestHoldsAgainstModel(t *testing.T) {
 					}
 					e.status = StatusCancelled
 				}
-				if op == "pay" && alive(e) {
-					if err := setStatus(e.id, StatusConfirmed); err != nil {
-						rt.Fatal(err)
+				if op == "pay" { // also late, and also twice
+					var want error
+					if e.status == StatusCancelled || !alive(e) && !free(e) {
+						want = ErrLost
 					}
-					e.status = StatusConfirmed
+					if err := testStore.ConfirmBooking(ctx, e.id, "cs_1", now); !errors.Is(err, want) {
+						rt.Fatalf("at %v: pay %+v: got %v, want %v", now, e, err, want)
+					}
+					if want == nil {
+						e.status = StatusConfirmed
+					}
 				}
 			}
 

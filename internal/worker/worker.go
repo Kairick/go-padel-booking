@@ -29,6 +29,7 @@ type Bookings interface {
 	ExpireOverdueHolds(ctx context.Context, now time.Time) (int64, error)
 	PagesToClose(ctx context.Context, heldAfter time.Time, limit int) ([]store.LostPage, error)
 	MarkPageClosed(ctx context.Context, bookingID int64, now time.Time) error
+	ConfirmBooking(ctx context.Context, id int64, pageID string, now time.Time) error
 }
 
 // Pages closes payment pages.
@@ -94,7 +95,17 @@ func closePages(ctx context.Context, logger *slog.Logger, db Bookings, pages Pag
 		err := pages.ClosePage(ctx, p.PageID)
 		switch {
 		case errors.Is(err, payment.ErrPaid):
-			// The money is taken and the court is lost. For now a person must see it (task 4-6).
+			// We know about the payment before the webhook does, or it has never come.
+			err := db.ConfirmBooking(ctx, p.BookingID, p.PageID, now)
+			if err == nil { // it has marked the page too
+				logger.Info("worker: paid late, the booking is confirmed", "booking", p.BookingID)
+				continue
+			}
+			if !errors.Is(err, store.ErrLost) {
+				logger.Error("worker: confirm a late payment", "booking", p.BookingID, "err", err)
+				continue
+			}
+			// The money is taken and the court is lost. For now a person must see it (task 4-6b).
 			logger.Error("worker: a lost booking is paid, refund it", "booking", p.BookingID, "page", p.PageID)
 		case err != nil:
 			logger.Error("worker: close page", "booking", p.BookingID, "err", err)
