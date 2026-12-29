@@ -131,7 +131,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
 - Paid too late: an `expired` booking gets its courts back if they are free and the game has not started (`ConfirmBooking`, called by the
   webhook and by the worker), otherwise a refund: `ConfirmBooking` sets `bookings.refund_needed_at`, final, the worker refunds and sets `refunded_at`; no table of refunds,
   owner's decision (journal 2026-12-29, 4-6)
-- Cancelling: `POST /bookings/{id}/cancel`, a hold at any time, a confirmed booking up to 1 hour before the start (`availability.CancelBefore`), final (journal 2026-12-25, 2-7)
+- Cancelling: `POST /bookings/{id}/cancel`, a hold at any time, a confirmed booking up to 1 hour before the start (`availability.CancelBefore`), final (journal 2026-12-25, 2-7).
+  A paid one is refunded whole: the same `UPDATE` writes the debt, the answer has `refund` (`pending`/`done`), `GET /bookings` does not, owner's decision (journal 2026-12-29, 4-7)
 - Several courts: `court_ids` in `POST`, all or none, no limit on their number (3-1, 3-2b). A person always chooses the courts:
   no "any N free courts" mode, owner's decision (journal 2026-12-25, stage 3 closed)
 - Repeated `POST`: required `Idempotency-Key` header (UUID), stored in `bookings`, unique per user (journal 2026-12-25, 2-6)

@@ -257,7 +257,14 @@ type UserBooking struct {
 	HeldUntil  *time.Time     // as in Booking
 	Price      *Money         // as in Booking
 	PageURL    string         // of the payment page; empty: nobody has asked to pay yet
+	Refund     string         // RefundPending, RefundDone; empty: there is nothing to return
 }
+
+// Values of UserBooking.Refund.
+const (
+	RefundPending = "pending" // we owe the money, the worker will return it
+	RefundDone    = "done"    // Stripe has accepted the refund
+)
 
 // PaymentPage is the page at Stripe where a booking is paid.
 type PaymentPage struct {
@@ -272,7 +279,8 @@ type PaymentPage struct {
 // belongs to the first id.
 const selectUserBooking = `SELECT b.id, b.status, cl.id, cl.name, cl.timezone,
 		array_agg(c.id ORDER BY c.id), array_agg(c.name ORDER BY c.id), bc.starts_at, bc.ends_at, b.held_until,
-		b.amount, b.currency, coalesce(b.payment_page_url, '')
+		b.amount, b.currency, coalesce(b.payment_page_url, ''),
+		CASE WHEN b.refunded_at IS NOT NULL THEN 'done' WHEN b.refund_needed_at IS NOT NULL THEN 'pending' ELSE '' END
 	FROM bookings b
 	JOIN booking_courts bc ON bc.booking_id = b.id
 	JOIN courts c ON c.id = bc.court_id
@@ -290,7 +298,7 @@ func scanUserBooking(row pgx.Row) (UserBooking, error) {
 	var names []string
 	var amount *int64
 	var currency *string
-	err := row.Scan(&b.ID, &b.Status, &b.ClubID, &b.ClubName, &tz, &ids, &names, &b.Start, &b.End, &b.HeldUntil, &amount, &currency, &b.PageURL)
+	err := row.Scan(&b.ID, &b.Status, &b.ClubID, &b.ClubName, &tz, &ids, &names, &b.Start, &b.End, &b.HeldUntil, &amount, &currency, &b.PageURL, &b.Refund)
 	if err != nil {
 		return UserBooking{}, err
 	}
@@ -550,7 +558,8 @@ func (s *Store) confirmExpired(ctx context.Context, id int64, pageID string, now
 }
 
 // CancelBooking cancels the user's booking if it starts at startsFrom or later,
-// and returns it. A hold is cancelled whenever it starts: nobody has paid yet.
+// and returns it. If it was paid, all the money will be returned (RefundsNeeded). A hold
+// is cancelled whenever it starts: nobody has paid yet.
 // An expired one is cancelled too: if its payment comes late, the customer gets the money
 // back, not the court. Already cancelled: returned as it is, nothing changes. Errors:
 // ErrTooLate; ErrUnknownUser; ErrNotFound if the user has no such booking
@@ -559,8 +568,13 @@ func (s *Store) CancelBooking(ctx context.Context, userID, id int64, startsFrom 
 	// All conditions are inside the UPDATE. Reading first and updating after would
 	// be a race: the booking could change in between. The courts get the new status
 	// from the foreign key (ON UPDATE CASCADE) and are free at once.
+	// The debt is written by the same UPDATE: there is no moment when a paid booking is
+	// cancelled and the debt is not there. b.status in the CASE is still the old one. No
+	// page: confirmed before payments existed, there is nothing to return.
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE bookings b SET status = 'cancelled', updated_at = now()
+		`UPDATE bookings b SET status = 'cancelled', updated_at = now(),
+			refund_needed_at = CASE WHEN b.status = 'confirmed' AND b.payment_page_id IS NOT NULL
+				THEN now() ELSE b.refund_needed_at END
 		 WHERE b.id = $1 AND b.user_id = $2 AND (b.status IN ('held', 'expired') OR b.status = 'confirmed'
 		   AND NOT EXISTS (SELECT 1 FROM booking_courts bc WHERE bc.booking_id = b.id AND bc.starts_at < $3))`,
 		id, userID, startsFrom)

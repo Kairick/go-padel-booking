@@ -136,3 +136,90 @@ func TestParallelCancelAndBook(t *testing.T) {
 		updatedAt(t, id, StatusCancelled)
 	}
 }
+
+// A paid booking is cancelled with a debt, everything else without one.
+func TestCancelRefund(t *testing.T) {
+	ctx := context.Background()
+	club := insertClub(t, "Money back", "Asia/Tbilisi", "06:00", "22:00")
+	court, user := insertCourt(t, club, "Court 1"), insertUser(t, "Anna")
+	cancel := func(name string, id int64, want string) {
+		t.Helper()
+		b, err := testStore.CancelBooking(ctx, user, id, at(7, 0))
+		if err != nil || b.Status != StatusCancelled || b.Refund != want {
+			t.Errorf("%s: got %+v, %v, want refund %q", name, b, err, want)
+		}
+		if needed, _ := refundState(t, id); (needed != nil) != (want != "") {
+			t.Errorf("%s: refund needed at %v", name, needed)
+		}
+	}
+	book := func(from int, page bool) int64 {
+		t.Helper()
+		id := hold(t, user, club, from, from+1, at(7, 0), court)
+		if page {
+			if err := testStore.SavePaymentPage(ctx, id, PaymentPage{ID: "cs_1", URL: "https://pay"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	paid := book(8, true)
+	if err := testStore.ConfirmBooking(ctx, paid, "cs_1", at(7, 10)); err != nil {
+		t.Fatal(err)
+	}
+	// Too late to cancel: no debt either.
+	if _, err := testStore.CancelBooking(ctx, user, paid, at(9, 0)); !errors.Is(err, ErrTooLate) {
+		t.Errorf("too late: got %v", err)
+	}
+	if needed, _ := refundState(t, paid); needed != nil {
+		t.Error("too late: refund needed")
+	}
+	cancel("paid", paid, RefundPending)
+	first, _ := refundState(t, paid)
+	cancel("paid, a repeat", paid, RefundPending)
+	if again, _ := refundState(t, paid); !again.Equal(*first) {
+		t.Errorf("a repeat has moved the mark from %v to %v", first, again)
+	}
+	if err := testStore.MarkRefunded(ctx, paid, at(7, 20)); err != nil {
+		t.Fatal(err)
+	}
+	cancel("refunded, a repeat", paid, RefundDone)
+
+	cancel("a hold with a page, not paid", book(9, true), "")
+	noPage := book(10, false) // as before payments existed
+	if err := setStatus(noPage, StatusConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	cancel("confirmed without a payment", noPage, "")
+
+	lost := lateBooking(t, user, club, 11, 12, court)
+	if err := testStore.ConfirmBooking(ctx, lost, "cs_1", at(11, 0)); !errors.Is(err, ErrLost) {
+		t.Fatal(err)
+	}
+	cancel("expired, paid too late", lost, RefundPending)
+}
+
+// The customer cancels at the very moment when the payment comes. Whichever is first,
+// the booking is cancelled and the money is returned.
+func TestParallelCancelAndPay(t *testing.T) {
+	ctx := context.Background()
+	club := insertClub(t, "Cancel race", "Asia/Tbilisi", "06:00", "22:00")
+	court, user := insertCourt(t, club, "Court 1"), insertUser(t, "Anna")
+	for round := range 14 {
+		id := hold(t, user, club, 8+round, 9+round, at(7, 0), court)
+		if err := testStore.SavePaymentPage(ctx, id, PaymentPage{ID: "cs_1", URL: "https://pay"}); err != nil {
+			t.Fatal(err)
+		}
+		var cancelled, paid error
+		var wg sync.WaitGroup
+		wg.Go(func() { _, cancelled = testStore.CancelBooking(ctx, user, id, at(7, 0)) })
+		wg.Go(func() { paid = testStore.ConfirmBooking(ctx, id, "cs_1", at(7, 5)) })
+		wg.Wait()
+		if cancelled != nil || paid != nil && !errors.Is(paid, ErrLost) {
+			t.Errorf("round %d: cancel %v, pay %v", round, cancelled, paid)
+		}
+		updatedAt(t, id, StatusCancelled)
+		if needed, _ := refundState(t, id); needed == nil {
+			t.Errorf("round %d: paid (%v) and cancelled, but no debt", round, paid)
+		}
+	}
+}

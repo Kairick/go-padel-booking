@@ -318,6 +318,7 @@ func TestHoldsAgainstModel(t *testing.T) {
 					if _, err := testStore.CancelBooking(ctx, user, e.id, now); err != nil {
 						rt.Fatal(err)
 					}
+					e.refund = e.refund || e.status == StatusConfirmed
 					e.status = StatusCancelled
 				}
 				if op == "pay" { // also late, and also twice
