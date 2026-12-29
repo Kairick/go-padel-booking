@@ -20,6 +20,10 @@ const Interval = 10 * time.Second
 // the worker forever. Less than stopTimeout (cmd/api): a stop waits for the pass.
 const passTimeout = 5 * time.Second
 
+// closeTimeout is the part of passTimeout for closing pages. The rest is left for the
+// refunds: if Stripe hangs on the pages, the customers still get their money.
+const closeTimeout = 3 * time.Second
+
 // pagesPerPass is how many payment pages one pass closes at most: a call to Stripe takes
 // about 0.3 seconds. The rest wait for the next pass.
 const pagesPerPass = 10
@@ -83,7 +87,9 @@ func pass(logger *slog.Logger, db Bookings, pages Pages, now time.Time) {
 		logger.Info("worker: holds expired", "count", n)
 	}
 	if pages != nil {
-		closePages(ctx, logger, db, pages, now)
+		closeCtx, cancel := context.WithTimeout(ctx, closeTimeout)
+		closePages(closeCtx, logger, db, pages, now)
+		cancel()
 		refund(ctx, logger, db, pages, now) // also what closePages has just marked
 	}
 }

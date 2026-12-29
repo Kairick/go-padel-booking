@@ -139,15 +139,15 @@ type fakePages struct {
 }
 
 func (f *fakePages) Refund(ctx context.Context, id string) error {
-	if _, ok := ctx.Deadline(); !ok {
-		f.t.Error("Stripe is called without a deadline")
+	if dl, ok := ctx.Deadline(); !ok || time.Until(dl) <= closeTimeout {
+		f.t.Errorf("deadline %v: want the rest of the pass, not of closing", dl)
 	}
 	return f.errs[id]
 }
 
 func (f *fakePages) ClosePage(ctx context.Context, id string) error {
-	if _, ok := ctx.Deadline(); !ok {
-		f.t.Error("Stripe is called without a deadline")
+	if dl, ok := ctx.Deadline(); !ok || time.Until(dl) > closeTimeout {
+		f.t.Errorf("deadline %v: no time is left for the refunds", dl)
 	}
 	f.closed = append(f.closed, id)
 	return f.errs[id]
