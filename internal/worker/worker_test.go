@@ -15,8 +15,9 @@ import (
 )
 
 type fakeHolds struct {
-	lost   []store.LostPage // what PagesToClose returns
-	marked []int64
+	lost    []store.LostPage // what PagesToClose returns
+	marked  []int64
+	confirm map[string]error // what ConfirmBooking returns, by page
 
 	passes []func() (int64, error) // what each call does, in turn
 	calls  int
@@ -105,6 +106,13 @@ func (f *fakeHolds) MarkPageClosed(_ context.Context, bookingID int64, now time.
 	return nil
 }
 
+func (f *fakeHolds) ConfirmBooking(_ context.Context, id int64, pageID string, now time.Time) error {
+	if !now.Equal(clock) {
+		f.t.Errorf("confirmed at %v, want %v", now, clock)
+	}
+	return f.confirm[pageID]
+}
+
 type fakePages struct {
 	t      *testing.T
 	errs   map[string]error
@@ -120,27 +128,31 @@ func (f *fakePages) ClosePage(ctx context.Context, id string) error {
 }
 
 // A page that Stripe failed to close is not marked and does not stop the others. A
-// paid one is marked, or it would be reported every 10 seconds, but loudly.
+// paid one is confirmed if it can be; if not, it is marked, or it would be reported
+// every 10 seconds, but loudly. The database failed to confirm: tried again.
 func TestClosePages(t *testing.T) {
 	db := &fakeHolds{t: t, passes: []func() (int64, error){func() (int64, error) { return 0, nil }},
-		lost: []store.LostPage{{BookingID: 1, PageID: "cs_down"}, {BookingID: 2, PageID: "cs_paid"}, {BookingID: 3, PageID: "cs_open"}}}
-	pages := &fakePages{t: t, errs: map[string]error{"cs_down": errors.New("stripe is down"), "cs_paid": payment.ErrPaid}}
+		lost: []store.LostPage{{BookingID: 1, PageID: "cs_down"}, {BookingID: 2, PageID: "cs_paid"}, {BookingID: 3, PageID: "cs_open"},
+			{BookingID: 4, PageID: "cs_late"}, {BookingID: 5, PageID: "cs_unsure"}},
+		confirm: map[string]error{"cs_paid": store.ErrLost, "cs_unsure": errors.New("database is down")}}
+	pages := &fakePages{t: t, errs: map[string]error{"cs_down": errors.New("stripe is down"), "cs_paid": payment.ErrPaid,
+		"cs_late": payment.ErrPaid, "cs_unsure": payment.ErrPaid}}
 	var logs bytes.Buffer
 	pass(slog.New(slog.NewTextHandler(&logs, nil)), db, pages, clock)
 
-	if want := []string{"cs_down", "cs_paid", "cs_open"}; !slices.Equal(pages.closed, want) {
+	if want := []string{"cs_down", "cs_paid", "cs_open", "cs_late", "cs_unsure"}; !slices.Equal(pages.closed, want) {
 		t.Errorf("closed %q, want %q", pages.closed, want)
 	}
 	if !slices.Equal(db.marked, []int64{2, 3}) {
 		t.Errorf("marked %v, want 2 and 3", db.marked)
 	}
 	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
-	want := []string{"stripe is down", "refund it", "payment page closed"}
+	want := []string{"stripe is down", "refund it", "payment page closed", "paid late", "database is down"}
 	if len(lines) != len(want) {
 		t.Fatalf("%d lines in the log, want %d:\n%s", len(lines), len(want), logs.String())
 	}
 	for i, w := range want {
-		if !strings.Contains(lines[i], w) || strings.Contains(lines[i], "level=ERROR") != (i < 2) {
+		if !strings.Contains(lines[i], w) || strings.Contains(lines[i], "level=ERROR") != (i < 2 || i == 4) {
 			t.Errorf("line %d: %s, want %q", i, lines[i], w)
 		}
 	}

@@ -121,7 +121,7 @@ func (s *Stripe) ClosePage(ctx context.Context, id string) error {
 			err = getErr
 		case page.Status == stripe.CheckoutSessionStatusExpired:
 			return nil
-		case page.Status == stripe.CheckoutSessionStatusComplete:
+		case page.Status == stripe.CheckoutSessionStatusComplete && page.PaymentStatus == stripe.CheckoutSessionPaymentStatusPaid:
 			err = ErrPaid
 		}
 	}

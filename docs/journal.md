@@ -808,3 +808,20 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] 14 mutations, each fails a test. `make vet test lint` green.
 - [owner] Paid on the real Stripe page in test mode. [agent] The event came through the Stripe CLI, the booking became `confirmed` in the same second. The same event again: 200, nothing changed. The database stopped: 500; started, the event again: 200. The booking marked expired by hand: 200 and "refund it" in the log. No signature or a forged one: 400.
 - [agent] Codex review of PR #79, one finding, not fixed: confirmed, then cancelled, then the event comes again → "refund it" in the log. Until 4-7 this is even true, the money is not returned on cancelling. In 4-7 the booking gets a mark of the payment and of the refund, and the repeat must look at it.
+
+## 2026-12-29 — Task 4-6 brief: paid, but the booking is lost
+
+- [agent] The race cannot be forbidden: Stripe and our database have no common transaction. So a second action must correct the first one (a compensation). Options, what to do with a paid expired booking: A always refund; B give the court back if it is free, otherwise refund. Who refunds: A the webhook at once; B the webhook leaves a mark in the database, the worker refunds. Recommended B in both.
+- [agent → owner] Accepted B in both. Why: "sounds reasonable".
+- [agent] Split: 4-6a give the court back, 4-6b the mark and the refund.
+
+## 2026-12-29 — Task 4-6a: a late payment gives the court back (issue #80)
+
+- [agent] `ConfirmBooking` also takes an `expired` booking: locks its courts in the order of `CreateBooking`, removes the overdue holds in the way, sets `confirmed`. Whether the courts are free is not asked: `booking_courts_no_overlap` refuses if they are not → `ErrLost`.
+- [agent] Still lost: cancelled by the customer (they do not want it any more), or the game has started. Until 4-6b: "refund it" in the log.
+- [agent] Found on the way: the worker may learn about the payment before the webhook, while closing the page, and it asked for a refund of a booking that the webhook would then confirm. Now it calls the same `ConfirmBooking`. This also helps if the webhook never comes.
+- [agent] The model test (`TestHoldsAgainstModel`) now pays through `ConfirmBooking`, also late and twice; a new test runs a late payment sent twice against six new bookings of the same courts.
+- [agent] Checks: 13 mutations, each fails a test; `make vet test lint` green. Real Stripe event of yesterday's payment, sent again through the Stripe CLI, the booking put into the database by hand: courts free → `confirmed`; the same event again → nothing changes; Boris holds one of the two courts → `expired`, "refund it"; cancelled → "refund it"; no webhook at all → the worker confirmed it on its next pass.
+- [agent] Codex review of PR #81, four findings. Fixed: (1) the worker took a `complete` page for a paid one without looking at `payment_status`; (2) a customer cancels a booking that has just expired, and a late payment then confirms it, see below. Not fixed: (3) "refund it" is in the log, then the courts become free, and the worker confirms the same booking: the decision becomes final with the mark in 4-6b, nobody refunds before that. (4) The start of the game is compared with a time taken up to a few seconds earlier: harmless.
+- [owner] About cancelling an expired booking: not a matter of principle, the main thing is that the customer gets the money back; whatever happened first counts. [agent] So cancelling an `expired` booking now makes it `cancelled`, and a late payment does not bring it back. This changes the decision of 4-1 (it stayed `expired`) and its test `TestHoldExpires`.
+- [agent] A cancel and a late payment at the same moment: `confirmExpired` checks the status again inside the `UPDATE`. 3 more mutations, each fails a test. Real service: an expired booking with a paid page, cancelled with `curl` → 200 `cancelled`; the worker found the payment → "refund it", still `cancelled`.
