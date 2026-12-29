@@ -854,3 +854,4 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] A payment and a cancel at the same moment: in either order the booking is cancelled with a debt (a parallel test). The model test cancels paid bookings too.
 - [agent] Known: the event of a payment, repeated after an ordinary cancel, writes "paid too late, refund needed" to the log; there is no second refund.
 - [agent] Checks: 7 mutations, each fails a test; `make vet test lint` green. Real Stripe, test mode, the payment made by `stripe trigger`, the bookings put into the database by hand: the event → `confirmed`; cancelled with `curl` → `pending`; the worker refunded it in 10 seconds; the cancel again → `done`; the event again → still one refund; a hold cancelled → no `refund`.
+- [agent] Codex review of PR #85, one finding, fixed: a broken refund mark made the test panic instead of failing with a message.

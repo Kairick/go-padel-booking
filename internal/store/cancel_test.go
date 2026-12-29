@@ -149,7 +149,7 @@ func TestCancelRefund(t *testing.T) {
 			t.Errorf("%s: got %+v, %v, want refund %q", name, b, err, want)
 		}
 		if needed, _ := refundState(t, id); (needed != nil) != (want != "") {
-			t.Errorf("%s: refund needed at %v", name, needed)
+			t.Fatalf("%s: refund needed at %v", name, needed)
 		}
 	}
 	book := func(from int, page bool) int64 {
