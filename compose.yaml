@@ -23,6 +23,7 @@ services:
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-} # from .env too
       SQS_QUEUE_URL: https://localhost:9297/000000000000/freed-courts
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318 # traces
       <<: *aws-env
     volumes:
       - aws-emulator-home:/home/emulator:ro
@@ -99,7 +100,15 @@ services:
       - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus # the history survives `make down`
 
-  # Draws graphs of what is in Prometheus. http://localhost:3000: to look, no login is
+  # Keeps the traces that api sends. No page of its own: they are opened in grafana.
+  tempo:
+    image: grafana/tempo:3.1.2
+    command: -target=all -config.file=/etc/tempo.yaml
+    volumes:
+      - ./deploy/tempo/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo-data:/var/tempo
+
+  # Draws graphs of what is in Prometheus and Tempo. http://localhost:3000: to look, no login is
   # needed; to edit, log in as admin / admin.
   # No volume: everything it needs is in the files.
   grafana:
@@ -131,3 +140,4 @@ volumes:
   aws-emulator-home:
   db-data:
   prometheus-data:
+  tempo-data:

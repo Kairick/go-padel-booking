@@ -15,7 +15,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Kairick/go-padel-booking/internal/config"
 	"github.com/Kairick/go-padel-booking/internal/httpapi"
@@ -59,7 +61,12 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	// After the first signal give them their usual meaning back: a second Ctrl+C kills.
 	context.AfterFunc(ctx, stop)
 
-	pool, err := openPool(cfg.DatabaseURL)
+	traces, stopTraces, err := newTracing(ctx, cfg.TracesURL, logger)
+	if err != nil {
+		return err
+	}
+	defer stopTraces() // the very last: after the requests
+	pool, err := openPool(cfg.DatabaseURL, traces)
 	if err != nil {
 		return err
 	}
@@ -76,7 +83,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	router := httpapi.NewRouter(logger, pool, httpapi.CountBookings(reg, st), pay, time.Now)
 	srv := &http.Server{
 		Addr:    ":" + strconv.Itoa(cfg.Port),
-		Handler: httpapi.MeasureRequests(reg, router),
+		Handler: httpapi.TraceRequests(traces, httpapi.MeasureRequests(reg, router)),
 		// Without it a client can hold a connection open by sending headers slowly (Slowloris).
 		ReadHeaderTimeout: 5 * time.Second,
 		// The whole request, body included: without it a client that sends half of a
@@ -185,12 +192,18 @@ func newQueue(ctx context.Context, url string, logger *slog.Logger) (worker.Queu
 // It only parses the URL (a malformed one stops startup); connections open on
 // demand. pgx's parse error is not passed on: for some typos (e.g. a missing
 // "@host") it quotes the URL with the password in it.
-func openPool(databaseURL string) (*pgxpool.Pool, error) {
-	pool, err := pgxpool.New(context.Background(), databaseURL)
+//
+// Every query made with the ctx of a traced request becomes a step of its trace: the
+// text with $1, never the values. Without a trace in ctx, as in the workers, nothing is
+// recorded.
+func openPool(databaseURL string, traces trace.TracerProvider) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, errors.New("database: DATABASE_URL is not a valid PostgreSQL URL (details hidden: they may contain the password)")
 	}
-	return pool, nil
+	cfg.ConnConfig.Tracer = otelpgx.NewTracer(otelpgx.WithTracerProvider(traces),
+		otelpgx.WithDisableAcquireTracer(), otelpgx.WithDisableConnectionDetailsInAttributes()) // less noise
+	return pgxpool.NewWithConfig(context.Background(), cfg)
 }
 
 // closePool waits for the pool to close, but not longer than timeout. If the database

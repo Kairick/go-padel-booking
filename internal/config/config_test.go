@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-var vars = []string{"PORT", "METRICS_PORT", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "SQS_QUEUE_URL"}
+var vars = []string{"PORT", "METRICS_PORT", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "SQS_QUEUE_URL", "OTEL_EXPORTER_OTLP_ENDPOINT"}
 
 const dbURL = "postgres://u:p@localhost:5432/db"
 
@@ -41,6 +41,9 @@ func TestLoad(t *testing.T) {
 			want: Config{Port: 8080, MetricsPort: 9091, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL, StripeWebhookSecret: "whsec_1"}},
 		{name: "queue", env: map[string]string{"SQS_QUEUE_URL": "https://sqs/1/q"},
 			want: Config{Port: 8080, MetricsPort: 9091, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL, QueueURL: "https://sqs/1/q"}},
+		{name: "traces", env: map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://tempo:4318/"},
+			want: Config{Port: 8080, MetricsPort: 9091, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL, TracesURL: "http://tempo:4318"}},
+		{name: "traces without http", env: map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "tempo:4318"}, wantErr: "OTEL_EXPORTER_OTLP_ENDPOINT"},
 		{name: "queue by its name only", env: map[string]string{"SQS_QUEUE_URL": "freed-courts"}, wantErr: "SQS_QUEUE_URL"},
 		{name: "not a webhook secret", env: map[string]string{"STRIPE_WEBHOOK_SECRET": "sk_live_secret"}, wantErr: "STRIPE_WEBHOOK_SECRET"},
 		{name: "stripe live key", env: map[string]string{"STRIPE_SECRET_KEY": "sk_live_secret"}, wantErr: "STRIPE_SECRET_KEY"},

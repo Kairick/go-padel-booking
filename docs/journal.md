@@ -1032,3 +1032,19 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] The price: one more request to SQS every 2 seconds, about 1.3 million a month. At stage 8 the service also needs the right `sqs:GetQueueAttributes`.
 - [agent] Checks: 17 mutations, each fails a test; `make vet test lint` green. The compose service: SQS frozen, a booking cancelled → `outbox` 1; SQS is back → 0; a message that is not JSON → the queue stays at 1.
 - [agent] Codex review of PR #109: nothing found.
+
+## 2026-12-30 — Task 6-4 brief: the trace of a request
+
+- [agent] A metric says that bookings are slow, a trace says why: one request step by step, with the time of each query. The number of the trace travels in `ctx`, which we pass to the database anyway.
+- [agent] Options. Where to look: A Jaeger, its own page; B Tempo, inside Grafana. The queries: A the library `otelpgx`, every query is a step; B a step by hand in every method of the store. Recommended A and A.
+- [owner] Chose Tempo and `otelpgx`. Why: no need for one more service and one more page. [agent] Tempo is a container too, but it has no page of its own.
+
+## 2026-12-30 — Task 6-4: the trace of a request (issue #110)
+
+- [agent] `httpapi.TraceRequests` (the library `otelhttp`) makes a trace of every request but `/health` and `/ready`; `otelpgx` adds the queries: the text with $1, never the values. The line `request` in the log has `trace_id`.
+- [agent] The address is `OTEL_EXPORTER_OTLP_ENDPOINT`, the usual name in OpenTelemetry; without it there are no traces. They are sent in the background, a request does not wait. At a stop the last ones get half a second.
+- [agent] A trace number that comes from the client is ignored: anybody could send any. The workers are not traced: `otelpgx` records nothing without a trace in `ctx` (6-5).
+- [agent] The dashboard "Padel: traces": the last requests and one trace below, no login needed.
+- [agent] Checks: 15 mutations, each fails a test; `make vet test lint` green. The compose service: somebody holds the row of the court, a booking takes 996 ms → the trace shows 980 of them on `SELECT id FROM courts ... FOR NO KEY UPDATE`; no values in it; Tempo stopped → requests are answered as before, a warning in the log, a stop with code 0. The page was looked at in a browser. No test in Go covers that the pool is connected to `otelpgx`, only this check does.
+- [agent] The image is 38.1MB, it was 19.7 MB. Tempo takes about 30 MB of memory.
+- [agent] Codex review of PR #111: nothing found.

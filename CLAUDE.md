@@ -96,6 +96,7 @@ Env vars (`internal/config`): `PORT` (8080), `METRICS_PORT` (9091, `GET /metrics
 read from `.env` in the root of the repo (gitignored), and so is `STRIPE_WEBHOOK_SECRET` (optional, a secret, `whsec_...`; without it paid
 bookings are not confirmed). Locally Stripe reaches us only through the CLI (`brew install stripe-cli`):
 `stripe listen --forward-to localhost:8080/stripe/webhook`, its secret: `stripe listen --print-secret`.
+`OTEL_EXPORTER_OTLP_ENDPOINT` (optional, `http://...`; without it no traces; set in compose).
 `SQS_QUEUE_URL` (optional, `https://...`; without it messages about freed courts wait in `outbox`; set in compose; the AWS library also reads `AWS_*`).
 Invalid or missing value → error and exit code 1.
 Stop (Ctrl+C, SIGTERM): requests in flight get up to 8 seconds (`stopTimeout`), exit code 0, or 1 if some were cut off; a second
@@ -156,6 +157,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
   (`worker.Watch`), owner's decision; a pass returns false if anything failed (6-3b); messages that wait
   are counted by the worker of the courts (`worker.CountBacklog`, 6-3c). Prometheus and Grafana start with `make up`, dashboards are files in `deploy/grafana`,
   owner's decisions (6-2)
+- Traces: OpenTelemetry (`httpapi.TraceRequests`, `otelpgx`) → Tempo, looked at in Grafana (dashboard `Padel: traces`), owner's decisions; queries are recorded
+  without values; pass the `ctx` of the request to every query, or it is not in the trace (journal 2026-12-30, 6-4)
 - IaC: Terraform 1.17.3 (hashicorp tap)
 - AWS: CLI 2.43.7; local AWS Emulator built from `deploy/aws-emulator/Dockerfile`, HTTPS :9297,
   in-memory. Load `deploy/aws-emulator/env.fish` only in a separate shell, never the main one.

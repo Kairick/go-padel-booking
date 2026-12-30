@@ -4,6 +4,8 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 // Typos seen in review: for some of them pgx's own error quotes the password.
@@ -14,7 +16,7 @@ func TestOpenPoolHidesPassword(t *testing.T) {
 		"postgres://padel:s3cret@localhost:notaport/padel",          // bad port
 		"postgres://padel:s3cret@localhost:5432/padel?sslmode=nope", // bad option
 	} {
-		pool, err := openPool(url)
+		pool, err := openPool(url, noop.NewTracerProvider())
 		if err == nil {
 			pool.Close()
 			t.Errorf("openPool(%q): want an error", url)

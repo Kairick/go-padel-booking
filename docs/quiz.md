@@ -836,3 +836,15 @@ Questions of the owner: does `newRegistry` have to return a pointer (it does, `N
 3. The database is stopped, the worker cannot count the rows of `outbox`. The line was at 2. What does it show now, and which other graph says that the number cannot be trusted? (where to look: `internal/worker/backlog.go:42-47`)
    - [owner] 0; the previous graph shows how long the database has been down.
    - [agent] The graph is right: the line of the courts grows. But the number is 2, the old one: after an error `Set` is not called. A 0 would be worse, it looks as if all is well. For later review.
+
+## 2026-12-30 — Task 6-4: the trace of a request
+
+1. Anna's booking took a second. In its trace `SELECT id FROM courts ... FOR NO KEY UPDATE` took 980 ms, the other steps 1-2 ms. Is the database slow? What happened in these 980 ms? (where to look: the trace in the journal, issue #110)
+   - [owner] The booking waited for another lock.
+   - [agent] Right: somebody else held the row of the court. The database is not slow, the other queries took 1-2 ms.
+2. The answer time has grown for everybody. Metrics or a trace first, and what does the second one tell? (where to look: the brief of 6-4)
+   - [owner] The metrics.
+   - [agent] Right: they show which route and since when. Not said: then a trace of one slow request shows which step takes the time.
+3. A new method of the store gets `context.Background()` instead of the `ctx` of the request. Is the query made, is it in the trace, and why? (where to look: the comment of `openPool` in `cmd/api/main.go`)
+   - [owner] It is made, but without a trace.
+   - [agent] Right. Why: the number of the trace is in `ctx`, and an empty one has none. The deadline of the request is lost too.
