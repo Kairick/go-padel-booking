@@ -150,13 +150,14 @@ func (s *Store) CreateBooking(ctx context.Context, req NewBooking, now time.Time
 // expireHolds marks as expired the overdue holds that are in the way of req, so
 // that booking_courts_no_overlap lets it in. The constraint cannot do it by itself:
 // it sees only the status, not the time. Runs in the transaction of the booking: if
-// the booking fails, the holds stay as they were, overdue, for the next one.
+// the booking fails, the holds stay as they were, overdue, for the next one. All their
+// courts go to the outbox: the new booking may take only some of them.
 func expireHolds(ctx context.Context, tx pgx.Tx, req NewBooking, now time.Time) error {
 	// The courts are locked, but an overdue hold may also have other courts, whose
 	// bookings run in parallel and remove the same hold. ORDER BY ... FOR UPDATE:
 	// everybody locks the holds from the smallest id up, against deadlocks, as with
 	// the courts. Whoever waited sees that the status has changed and skips the row.
-	_, err := tx.Exec(ctx,
+	rows, err := tx.Query(ctx,
 		`UPDATE bookings SET status = 'expired', updated_at = now()
 		 WHERE id IN (
 			SELECT b.id FROM bookings b
@@ -164,31 +165,53 @@ func expireHolds(ctx context.Context, tx pgx.Tx, req NewBooking, now time.Time) 
 			  AND b.id IN (SELECT bc.booking_id FROM booking_courts bc
 				WHERE bc.court_id = ANY($2) AND bc.status IN ('held', 'confirmed')
 				  AND tstzrange(bc.starts_at, bc.ends_at) && tstzrange($3, $4))
-			ORDER BY b.id FOR UPDATE)`,
+			ORDER BY b.id FOR UPDATE)
+		 RETURNING id`,
 		now, req.CourtIDs, req.Start, req.End)
 	if err != nil {
 		return fmt.Errorf("expire holds on courts %v: %w", req.CourtIDs, err)
 	}
-	return nil
+	expired, err := pgx.CollectRows(rows, pgx.RowTo[int64]) // reads all ids and closes rows
+	if err != nil {
+		return fmt.Errorf("expire holds on courts %v: %w", req.CourtIDs, err)
+	}
+	return addFreedCourts(ctx, tx, expired...)
 }
 
 // ExpireOverdueHolds marks as expired all holds that are overdue at the moment now
 // and returns their number. expireHolds removes only the holds in the way of a new
 // booking; this one is for the rest, and the background worker calls it.
 func (s *Store) ExpireOverdueHolds(ctx context.Context, now time.Time) (int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("expire overdue holds: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
 	// SKIP LOCKED: a hold locked by somebody else is being expired or cancelled right
 	// now, so there is no need to wait for it. If they roll back, the next call takes it.
 	// Never waiting for a hold also means no deadlocks, so no ORDER BY here.
-	tag, err := s.pool.Exec(ctx,
+	rows, err := tx.Query(ctx,
 		`UPDATE bookings SET status = 'expired', updated_at = now()
 		 WHERE id IN (
 			SELECT id FROM bookings
 			WHERE status = 'held' AND held_until <= $1
-			FOR UPDATE SKIP LOCKED)`, now)
+			FOR UPDATE SKIP LOCKED)
+		 RETURNING id`, now)
 	if err != nil {
 		return 0, fmt.Errorf("expire overdue holds: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	expired, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return 0, fmt.Errorf("expire overdue holds: %w", err)
+	}
+	if err := addFreedCourts(ctx, tx, expired...); err != nil {
+		return 0, fmt.Errorf("expire overdue holds: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("expire overdue holds: commit: %w", err)
+	}
+	return int64(len(expired)), nil
 }
 
 // bookingError turns a violated constraint into our error by its name;
@@ -565,32 +588,73 @@ func (s *Store) confirmExpired(ctx context.Context, id int64, pageID string, now
 // ErrTooLate; ErrUnknownUser; ErrNotFound if the user has no such booking
 // (somebody else's is not told apart from a missing one).
 func (s *Store) CancelBooking(ctx context.Context, userID, id int64, startsFrom time.Time) (UserBooking, error) {
-	// All conditions are inside the UPDATE. Reading first and updating after would
-	// be a race: the booking could change in between. The courts get the new status
-	// from the foreign key (ON UPDATE CASCADE) and are free at once.
-	// The debt is written by the same UPDATE: there is no moment when a paid booking is
-	// cancelled and the debt is not there. b.status in the CASE is still the old one. No
-	// page: confirmed before payments existed, there is nothing to return.
-	tag, err := s.pool.Exec(ctx,
-		`UPDATE bookings b SET status = 'cancelled', updated_at = now(),
-			refund_needed_at = CASE WHEN b.status = 'confirmed' AND b.payment_page_id IS NOT NULL
-				THEN now() ELSE b.refund_needed_at END
-		 WHERE b.id = $1 AND b.user_id = $2 AND (b.status IN ('held', 'expired') OR b.status = 'confirmed'
-		   AND NOT EXISTS (SELECT 1 FROM booking_courts bc WHERE bc.booking_id = b.id AND bc.starts_at < $3))`,
-		id, userID, startsFrom)
+	err := s.cancel(ctx, userID, id, startsFrom)
+	if errors.Is(err, ErrNotFound) { // or is there no such user?
+		if userErr := s.checkUser(ctx, userID); userErr != nil {
+			err = userErr
+		}
+	}
 	if err != nil {
 		return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, err)
 	}
-
+	// The transaction is over: this reads through the pool, on any connection.
 	b, err := s.GetUserBooking(ctx, userID, id)
 	if err != nil {
 		return UserBooking{}, fmt.Errorf("cancel booking: %w", err)
 	}
-	// Nothing changed: it was over before (fine) or it is too late.
-	if tag.RowsAffected() == 0 && b.Status != StatusCancelled {
-		return UserBooking{}, fmt.Errorf("cancel booking %d: %w", id, ErrTooLate)
-	}
 	return b, nil
+}
+
+// cancel is the transaction of CancelBooking.
+func (s *Store) cancel(ctx context.Context, userID, id int64, startsFrom time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// FOR UPDATE locks the booking until the end of the transaction: a payment that
+	// comes right now waits, so what we have read stays true while we decide.
+	var status string
+	var pageID *string
+	var start time.Time // the same for all its courts
+	err = tx.QueryRow(ctx,
+		`SELECT status, payment_page_id, (SELECT min(starts_at) FROM booking_courts WHERE booking_id = b.id)
+		 FROM bookings b WHERE id = $1 AND user_id = $2 FOR UPDATE`, id, userID,
+	).Scan(&status, &pageID, &start)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+
+	if status == StatusCancelled {
+		return nil // a repeat
+	}
+	if status == StatusConfirmed && start.Before(startsFrom) {
+		return ErrTooLate
+	}
+	// The courts get the new status from the foreign key (ON UPDATE CASCADE).
+	if _, err := tx.Exec(ctx, `UPDATE bookings SET status = 'cancelled', updated_at = now() WHERE id = $1`, id); err != nil {
+		return err
+	}
+	// Paid. No page: confirmed before payments existed, there is nothing to return.
+	if status == StatusConfirmed && pageID != nil {
+		if _, err := tx.Exec(ctx, `UPDATE bookings SET refund_needed_at = now() WHERE id = $1`, id); err != nil {
+			return fmt.Errorf("refund: %w", err)
+		}
+	}
+	if status != StatusExpired { // an expired one freed its courts before
+		if err := addFreedCourts(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	// The cancel, the refund and the messages are stored together or not at all.
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
 }
 
 // ListBusy returns the time of the club's courts that is booked or held at the moment

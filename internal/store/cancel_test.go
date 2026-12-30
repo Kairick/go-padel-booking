@@ -223,3 +223,37 @@ func TestParallelCancelAndPay(t *testing.T) {
 		}
 	}
 }
+
+// The payment is being written when the customer cancels. The cancel must wait and see
+// "confirmed", not decide by the old "held": then the money would not be returned.
+func TestCancelWaitsForPayment(t *testing.T) {
+	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	club := insertClub(t, "Cancel waits", "Asia/Tbilisi", "06:00", "22:00")
+	user := insertUser(t, "Anna")
+	id := hold(t, user, club, 10, 11, at(9, 0), insertCourt(t, club, "Court 1"))
+	if err := testStore.SavePaymentPage(ctx, id, PaymentPage{ID: "cs_1", URL: "https://pay"}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := testStore.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE bookings SET status = 'confirmed' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	var b UserBooking
+	var cancelErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { b, cancelErr = testStore.CancelBooking(ctx, user, id, at(9, 0)) })
+	waitBlockedBy(ctx, t, tx)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if cancelErr != nil || b.Status != StatusCancelled || b.Refund != RefundPending {
+		t.Errorf("got %+v, %v, want it cancelled with a refund", b, cancelErr)
+	}
+}
