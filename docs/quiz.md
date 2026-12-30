@@ -721,3 +721,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. The hold of Boris ended at 12:15, the worker expired it at 12:15:08, then Boris pressed "cancel". How many times is the court in `outbox`, and which line decides? (where to look: `internal/store/bookings.go:648`)
    - [owner] Not once: there is a check for the status `expired`, and the booking has it.
    - [agent] The line is right, and the cancel indeed adds nothing. But the court is there once: the worker wrote it at 12:15:08.
+
+## 2026-12-30 — Task 5-2b: the worker sends freed courts to SQS
+
+1. The message is sent to SQS, and the service crashes before `sent_at` is written. What does the worker do after the restart, how many times is the message in the queue? (where to look: `internal/worker/worker.go:127-131`)
+   - [owner] Twice, it is not critical for us.
+   - [agent] Right. It stays not critical only if 5-3 takes a repeat into account.
+2. Three rows in `outbox`. The first is sent, SQS answers the second with an error. What happens to the third on this pass, is it lost? (where to look: `internal/worker/worker.go:135`, `internal/worker/worker_test.go:266`)
+   - [owner] It is not sent, there is a `break`.
+   - [agent] Right. And it is not lost: `sent_at` is empty, the next pass takes the second and the third.
+3. SQS is down for an hour. Boris cancels a booking. Does he get an error, what happens to the message? (where to look: `internal/store/outbox.go`, `addFreedCourts` and `OutboxToSend`)
+   - [owner] The worker will try to send the message until it succeeds, the status will not change.
+   - [agent] Right about the message: `sent_at` stays empty until it is sent. Not said: Boris gets no error, 200, and his booking becomes `cancelled` at once. The cancel writes only to the database and does not know about SQS.
