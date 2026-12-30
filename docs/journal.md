@@ -969,3 +969,18 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Without `SQS_QUEUE_URL` the waiting list is not served.
 - [agent] Checks: 15 mutations, each fails a test; `make vet test lint` green. The whole story on the compose service: Boris has all three courts, Anna and he join the list, he cancels and two courts are taken by a third person → Anna has a hold in about a second, Boris still waits; her hold is made overdue → Boris gets the court in a few seconds; the queue is empty. A message that is not JSON → an error in the log, the service goes on.
 - [agent] Codex review of PR #99, three findings. Fixed: a message without `club_id` was taken for a done one and deleted. Not fixed: (1) with `LOG_LEVEL=warn` the notification is not visible: it is a stub, the hold is in `GET /bookings`, a real one will not go through the log. (2) SQS hangs on deleting a message → the rest of the messages of this pass wait 30 seconds: nothing is lost, and with a hanging SQS there would be no new messages either.
+
+## 2026-12-30 — Stage 6 plan and task 6-1 brief: metrics of requests
+
+- [agent] Plan: 6-1 metrics of requests, 6-2 Prometheus and Grafana in compose, 6-3 metrics of bookings, queue and workers, 6-4 trace API → database, 6-5 the trace goes on through outbox and SQS to the worker.
+- [agent] A log line tells about one request, a metric about all of them: how many errors in 5 minutes, how fast 95% are answered. The service keeps the numbers in memory, Prometheus comes for them. Labels must have few values: every combination is a series in memory.
+- [agent] Options. The library: A `prometheus/client_golang`; B OpenTelemetry for metrics too. Where `/metrics` is: A on 8080; B on its own port. Recommended A and B.
+- [owner] First Prometheus, on a separate port. Gave no reasons.
+
+## 2026-12-30 — Task 6-1: metrics of requests (issue #100)
+
+- [agent] One metric, the histogram `http_request_duration_seconds` with `route` and `status`. It counts the requests too, so there is no separate counter, unlike in the brief.
+- [agent] `route` is the pattern of the router with the method in it (`POST /bookings/{id}/cancel`). No label for the method: a client can invent any. Requests without a route (404, 405) are `none`.
+- [agent] The port is `METRICS_PORT`, 9091 by default: 9090 is the port of Prometheus itself. If it is taken, the service does not start; if the server of metrics fails later, the service goes on. Metrics of Go and of the process come with the library.
+- [agent] Checks: 18 mutations, each fails a test; `make vet test lint` green. The compose service: cancels of bookings 1 and 2 → one series with 2; an unknown path and an invented method → `none`; `/metrics` on 8080 → 404; a stop → exit code 0. The image is 19.7 MB.
+- [agent] Known: a request that breaks after its status was sent is counted with that status, the same as in the log.
