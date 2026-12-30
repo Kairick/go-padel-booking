@@ -1047,3 +1047,4 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] The dashboard "Padel: traces": the last requests and one trace below, no login needed.
 - [agent] Checks: 15 mutations, each fails a test; `make vet test lint` green. The compose service: somebody holds the row of the court, a booking takes 996 ms → the trace shows 980 of them on `SELECT id FROM courts ... FOR NO KEY UPDATE`; no values in it; Tempo stopped → requests are answered as before, a warning in the log, a stop with code 0. The page was looked at in a browser. No test in Go covers that the pool is connected to `otelpgx`, only this check does.
 - [agent] The image is 38.1MB, it was 19.7 MB. Tempo takes about 30 MB of memory.
+- [agent] Codex review of PR #111: nothing found.
