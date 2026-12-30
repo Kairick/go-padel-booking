@@ -143,3 +143,36 @@ func TestBookingTimeMatchesShownSlots(t *testing.T) {
 		}
 	})
 }
+
+// WaitingTime has the rules of BookingTime and one more: an hour before the start.
+func TestWaitingTime(t *testing.T) {
+	loc := tbilisi(t)
+	s := Schedule{Location: loc, Open: 8 * time.Hour, Close: 23 * time.Hour}
+	start := time.Date(2026, 12, 24, 13, 0, 0, 0, loc)
+	tests := []struct {
+		name  string
+		hours int
+		now   time.Time
+		want  error
+	}{
+		{"exactly an hour before", 2, start.Add(-time.Hour), nil},
+		{"a second later", 2, start.Add(-time.Hour + time.Second), ErrTooLateToWait},
+		{"started", 2, start, ErrAlreadyStarted},
+		{"four hours", 4, start.Add(-3 * time.Hour), ErrBadHours},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := WaitingTime(s, start, tt.hours, tt.now)
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("got error %v, want %v", err, tt.want)
+			}
+			want := Interval{}
+			if tt.want == nil {
+				want = Interval{Start: start, End: start.Add(2 * time.Hour)}
+			}
+			if !sameSlot(got, want) {
+				t.Errorf("got %v, want %v", got, want)
+			}
+		})
+	}
+}

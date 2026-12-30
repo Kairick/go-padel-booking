@@ -877,3 +877,16 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Checks: 17 mutations, each fails a test, one of them is "check before the insert"; the migration up, down, up; `make vet test lint` green. No endpoint yet, so no `curl`: 5-1b.
 - [agent] Codex review of PR #87, one finding, not fixed: the database accepts a place for four hours. The limit (`availability.MaxHours`) is a rule of the product and lives in `BookingTime`, as for bookings; the endpoint in 5-1b must call it, with a test for four hours.
 - [owner] Noticed in the quiz: when no court is free for two hours, a person can still play an hour on one court and an hour on another. [agent] This is possible today with two bookings. The list does not refuse in this case: it is for those who want one court for the whole time.
+
+## 2026-12-30 — Task 5-1b brief: the endpoint of the waiting list
+
+- [agent] Options. A number in the queue in the answer: A no; B yes. Until when one can join: A until the start of the game; B not later than an hour before. Recommended A and A.
+- [owner] Chose A and B. Why: the queue does not work in an obvious way, a number would only confuse; a hold not paid within the last hour is unlikely. Not sure about ordinary bookings: in real life one can come 5 minutes before and play if a court is free. [agent] Bookings are not changed: they can be made until the start.
+
+## 2026-12-30 — Task 5-1b: `POST /clubs/{id}/waiting-list` (issue #88)
+
+- [agent] The body is `start` and `hours`, the answer is 201 with `id`, the club and the time; a repeat gets the same. A court is free → 409, "book it". No `Idempotency-Key`: the `UNIQUE` of the table does its work.
+- [agent] The time is checked by `availability.WaitingTime`: the rules of a booking plus `CancelBefore`, the same hour after which a paid booking cannot be cancelled. If that rule changes, this one follows. Four hours are refused (the finding of Codex in PR #87).
+- [agent] A club without a price → 409: it cannot be booked, there is nothing to wait for.
+- [agent] Known: a repeat sent in the last hour gets 400, the place stays in the list.
+- [agent] Checks: 16 mutations, each fails a test; `make vet test lint` green. `curl` on the compose service: all courts free → 409; Boris takes all three → Anna 201, again → the same id, Boris 201; one hour of the two → 201; 4 hours, less than an hour before → 400; unknown user 401, unknown club 404; Boris cancels → Anna gets 409, the places stay: nobody serves the list until 5-3.

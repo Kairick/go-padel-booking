@@ -13,6 +13,7 @@ type Storage interface {
 	Clubs
 	Catalog
 	Bookings
+	WaitingList
 	UserBookings
 	PaidBookings
 	Confirmer
@@ -32,6 +33,7 @@ func NewRouter(logger *slog.Logger, db Pinger, data Storage, pay Payments, now f
 	// {id} is a path wildcard (Go 1.22+), read in the handler with r.PathValue("id").
 	mux.HandleFunc("GET /clubs/{id}/slots", slots(logger, data, now))
 	mux.HandleFunc("POST /clubs/{id}/bookings", createBooking(logger, data, now))
+	mux.HandleFunc("POST /clubs/{id}/waiting-list", joinWaitingList(logger, data, now))
 	mux.HandleFunc("GET /bookings", myBookings(logger, data, now))
 	mux.HandleFunc("POST /bookings/{id}/cancel", cancelBooking(logger, data, now))
 	mux.HandleFunc("POST /bookings/{id}/payment", payBooking(logger, data, pay, now))

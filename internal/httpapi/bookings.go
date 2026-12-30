@@ -88,10 +88,11 @@ func heldUntil(status string, until *time.Time, zone *time.Location) *time.Time 
 }
 
 // bookingTimeErrors are the client's mistakes among the errors of
-// availability.BookingTime; any other one means a bad schedule.
+// availability.BookingTime and WaitingTime; any other one means a bad schedule.
 var bookingTimeErrors = []error{
 	availability.ErrBadHours, availability.ErrDateInPast, availability.ErrDateTooFarAway,
 	availability.ErrAlreadyStarted, availability.ErrNotSlotStart, availability.ErrPastClosing,
+	availability.ErrTooLateToWait, // only of WaitingTime
 }
 
 // createBooking answers POST /clubs/{id}/bookings: the user from X-User-ID
@@ -247,11 +248,19 @@ func readBooking(w http.ResponseWriter, r *http.Request) (courtIDs []int64, star
 	if body.CourtIDs[0] <= 0 {
 		return nil, time.Time{}, 0, errors.New("court_ids must be positive integers")
 	}
-	start, err = time.Parse(time.RFC3339, *body.Start)
+	start, err = parseStart(*body.Start)
 	if err != nil {
-		return nil, time.Time{}, 0, errors.New("start must be a time with a zone, like 2026-12-27T10:00:00+04:00")
+		return nil, time.Time{}, 0, err
 	}
 	return body.CourtIDs, start, *body.Hours, nil
+}
+
+func parseStart(s string) (time.Time, error) {
+	start, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, errors.New("start must be a time with a zone, like 2026-12-27T10:00:00+04:00")
+	}
+	return start, nil
 }
 
 // decodeStrict reads exactly one JSON value into dst. An error: a field that dst
