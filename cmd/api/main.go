@@ -99,9 +99,12 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	defer startMetrics(metricsLn, reg, logger)()
 	logger.Info("listening", "addr", ln.Addr().String(), "metrics", metricsLn.Addr().String())
 
-	jobs := []job{{time.NewTicker(worker.CourtsInterval).C, worker.Courts(logger, st, freed)}}
+	last := worker.NewLastSuccess(reg)
+	courts := worker.Watch(last, "courts", time.Now(), worker.Courts(logger, st, freed))
+	jobs := []job{{time.NewTicker(worker.CourtsInterval).C, courts}}
 	if pay != nil {
-		jobs = append(jobs, job{time.NewTicker(worker.StripeInterval).C, worker.Stripe(logger, st, pay)})
+		stripe := worker.Watch(last, "stripe", time.Now(), worker.Stripe(logger, st, pay))
+		jobs = append(jobs, job{time.NewTicker(worker.StripeInterval).C, stripe})
 	}
 	workers := startWorkers(ctx, logger, jobs)
 

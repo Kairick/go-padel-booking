@@ -45,6 +45,41 @@
           "legendFormat": "{{result}}"
         }
       ]
+    },
+    {
+      "id": 2,
+      "title": "Workers: time since the last good pass",
+      "description": "Normal: up to 8 seconds for courts, up to 15 for stripe (Prometheus itself comes every 5). Grows: the worker fails or is stuck, look into the log",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "time() - worker_last_success_timestamp_seconds",
+          "legendFormat": "{{worker}}"
+        }
+      ]
     }
   ]
 }

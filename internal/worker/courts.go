@@ -42,29 +42,31 @@ type Queue interface {
 // courts, and gives them to the waiting list. q is nil if there is no queue: then the
 // list is not served.
 func Courts(logger *slog.Logger, db CourtsDB, q Queue) Pass {
-	return func(ctx context.Context, now time.Time) {
+	return func(ctx context.Context, now time.Time) bool {
 		n, err := db.ExpireOverdueHolds(ctx, now)
 		if err != nil {
 			logger.Error("worker: expire holds", "err", err)
-			return
+			return false
 		}
 		if n > 0 { // no line for an empty pass: there is one every 2 seconds
 			logger.Info("worker: holds expired", "count", n)
 		}
-		if q != nil {
-			sendFreed(ctx, logger, db, q, now) // also what has just expired
-			giveCourts(ctx, logger, db, q, now)
+		if q == nil {
+			return true
 		}
+		sent := sendFreed(ctx, logger, db, q, now) // also what has just expired
+		given := giveCourts(ctx, logger, db, q, now)
+		return sent && given
 	}
 }
 
 // sendFreed moves messages from the outbox to the queue. First the queue, then our mark:
-// if we stop in between, the message is sent twice, but never lost.
-func sendFreed(ctx context.Context, logger *slog.Logger, db CourtsDB, q Queue, now time.Time) {
+// if we stop in between, the message is sent twice, but never lost. false: see Pass.
+func sendFreed(ctx context.Context, logger *slog.Logger, db CourtsDB, q Queue, now time.Time) (ok bool) {
 	list, err := db.OutboxToSend(ctx, messagesPerPass)
 	if err != nil {
 		logger.Error("worker: outbox", "err", err)
-		return
+		return false
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout) // for all of them together
 	defer cancel()
@@ -85,23 +87,26 @@ func sendFreed(ctx context.Context, logger *slog.Logger, db CourtsDB, q Queue, n
 	if sent > 0 {
 		logger.Info("worker: freed courts sent", "count", sent)
 	}
+	return sent == len(list)
 }
 
 // giveCourts reads the messages about freed courts and gives the courts to the waiting
 // list. First the court, then the message is deleted: if we stop in between, it comes
 // again and there is nobody left to serve. The other order could lose the court for good.
 // A message that has failed is not deleted: SQS shows it again in 30 seconds, for 4 days.
-func giveCourts(ctx context.Context, logger *slog.Logger, db CourtsDB, q Queue, now time.Time) {
+func giveCourts(ctx context.Context, logger *slog.Logger, db CourtsDB, q Queue, now time.Time) (ok bool) {
 	receiveCtx, cancel := context.WithTimeout(ctx, receiveTimeout)
 	defer cancel()
 	list, err := q.Receive(receiveCtx)
 	if err != nil { // there may be good messages all the same
 		logger.Error("worker: read the queue", "err", err)
 	}
+	ok = err == nil
 	for _, m := range list {
 		given, err := db.GiveFreedCourts(ctx, m.Court.ClubID, now)
 		if err != nil {
 			logger.Error("worker: give a freed court", "message", m.Court.ID, "err", err)
+			ok = false
 			continue
 		}
 		for _, g := range given {
@@ -111,6 +116,8 @@ func giveCourts(ctx context.Context, logger *slog.Logger, db CourtsDB, q Queue, 
 		}
 		if err := q.Delete(ctx, m.Receipt); err != nil {
 			logger.Error("worker: delete a message", "message", m.Court.ID, "err", err)
+			ok = false
 		}
 	}
+	return ok
 }

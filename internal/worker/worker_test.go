@@ -24,6 +24,10 @@ type fakeHolds struct {
 	refunded []int64
 	markErr  error // what MarkRefunded returns
 
+	listErr error // what PagesToClose and OutboxToSend return
+	pageErr error // what MarkPageClosed returns
+	needErr error // what RefundsNeeded returns
+
 	outbox []store.FreedCourt // what OutboxToSend returns
 	sent   []int64
 	given  []int64 // clubs of the calls of GiveFreedCourts; club 2 fails, club 3 has a list
@@ -106,7 +110,7 @@ func (f *fakeHolds) PagesToClose(_ context.Context, heldAfter time.Time, limit i
 	if want := clock.Add(-31 * time.Minute); !heldAfter.Equal(want) || limit != pagesPerPass {
 		f.t.Errorf("asked for %d pages held after %v, want %d after %v", limit, heldAfter, pagesPerPass, want)
 	}
-	return f.lost, nil
+	return f.lost, f.listErr
 }
 
 func (f *fakeHolds) MarkPageClosed(ctx context.Context, bookingID int64, now time.Time) error {
@@ -117,7 +121,7 @@ func (f *fakeHolds) MarkPageClosed(ctx context.Context, bookingID int64, now tim
 		f.t.Errorf("marked at %v, want %v", now, clock)
 	}
 	f.marked = append(f.marked, bookingID)
-	return nil
+	return f.pageErr
 }
 
 func (f *fakeHolds) ConfirmBooking(_ context.Context, id int64, pageID string, now time.Time) error {
@@ -131,7 +135,7 @@ func (f *fakeHolds) RefundsNeeded(_ context.Context, limit int) ([]store.LostPag
 	if limit != refundsPerPass {
 		f.t.Errorf("asked for %d refunds, want %d", limit, refundsPerPass)
 	}
-	return f.refunds, nil
+	return f.refunds, f.needErr
 }
 
 func (f *fakeHolds) MarkRefunded(_ context.Context, bookingID int64, now time.Time) error {
@@ -217,7 +221,7 @@ func (f *fakeHolds) OutboxToSend(_ context.Context, limit int) ([]store.FreedCou
 	if limit != messagesPerPass {
 		f.t.Errorf("asked for %d messages, want %d", limit, messagesPerPass)
 	}
-	return f.outbox, nil
+	return f.outbox, f.listErr
 }
 
 func (f *fakeHolds) MarkSent(ctx context.Context, id int64, now time.Time) error {
@@ -240,6 +244,7 @@ type fakeQueue struct {
 	messages   []queue.Received
 	receiveErr error
 	deleted    []string
+	deleteErr  error
 	order      *[]int64 // the calls of GiveFreedCourts so far, to check that they come first
 	hang       bool
 	got        []int64
@@ -324,7 +329,7 @@ func (q *fakeQueue) Delete(_ context.Context, receipt string) error {
 		return errors.New("deleted before the court is given")
 	}
 	q.deleted = append(q.deleted, receipt)
-	return nil
+	return q.deleteErr
 }
 
 // Every message is worked on, a failed one is not deleted and does not stop the others,
