@@ -120,7 +120,7 @@ Decided at briefs; record each decision here with a link to its journal entry.
 - Hold: a new booking is `held` for 15 minutes (`availability.HoldFor`); overdue holds are removed by `CreateBooking` itself
   (`expireHolds`), readers must check `held_until` too, the status alone may be out of date (journal 2026-12-25, 4-1)
 - Background workers: `internal/worker`, two goroutines inside the service, owner's idea (journal 2026-12-30, 5-3a): `Courts` every 2 seconds (expires
-  the other overdue holds, sends freed courts to SQS) and `Stripe` every 10 (closes pages, refunds); separate programs by stage 7
+  the other overdue holds, sends freed courts to SQS, reads them back and gives them to the waiting list; the notification is a line `notify:` in the log) and `Stripe` every 10 (closes pages, refunds); separate programs by stage 7
 - Money: whole units of the currency (40 = 40 GEL), integers, owner's decision; one price per club (`clubs.price_per_hour`,
   `currency`), the sum is fixed in `bookings.amount`. Stripe takes minor units: convert only at its boundary (journal 2026-12-25, 4-3).
   A club without a price takes no bookings; locally:
@@ -140,7 +140,7 @@ Decided at briefs; record each decision here with a link to its journal entry.
   no "any N free courts" mode, owner's decision (journal 2026-12-25, stage 3 closed)
 - Waiting list: table `waiting_list`, one place = any one court of the club for 1–3 hours, the queue goes by `id`; refused while a court is free,
   owner's decision (journal 2026-12-30, 5-1a). `store.GiveFreedCourts` walks the list and holds courts; not paid in time → the place is lost, who has
-  a booking for the whole time is removed, owner's decisions (5-3b). Order of locks everywhere: courts by id, then the club row
+  a booking for the whole time is removed, owner's decisions (5-3b). No dead-letter queue, owner's decision (5-3c). Order of locks everywhere: courts by id, then the club row
   `POST /clubs/{id}/waiting-list`: not later than `availability.CancelBefore` before the start, no number in the queue in the answer, owner's decision (5-1b)
 - A court became free: a row in `outbox`, written by `addFreedCourts` in the same transaction; any new code that moves a booking out of `held`/`confirmed`
   must call it. No trigger, owner's decision (journal 2026-12-30, 5-2a). The worker sends the rows to SQS (`internal/queue`, `aws-sdk-go-v2`), first SQS, then

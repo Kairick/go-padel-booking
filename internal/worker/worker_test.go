@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Kairick/go-padel-booking/internal/payment"
+	"github.com/Kairick/go-padel-booking/internal/queue"
 	"github.com/Kairick/go-padel-booking/internal/store"
 )
 
@@ -25,6 +26,7 @@ type fakeHolds struct {
 
 	outbox []store.FreedCourt // what OutboxToSend returns
 	sent   []int64
+	given  []int64 // clubs of the calls of GiveFreedCourts; club 2 fails, club 3 has a list
 
 	passes []func() (int64, error) // what each call does, in turn
 	calls  int
@@ -234,8 +236,13 @@ func (f *fakeHolds) MarkSent(ctx context.Context, id int64, now time.Time) error
 type fakeQueue struct {
 	failOn int64
 	slow   int64
-	hang   bool
-	got    []int64
+
+	messages   []queue.Received
+	receiveErr error
+	deleted    []string
+	order      *[]int64 // the calls of GiveFreedCourts so far, to check that they come first
+	hang       bool
+	got        []int64
 }
 
 func (q *fakeQueue) Send(ctx context.Context, f store.FreedCourt) error {
@@ -287,5 +294,62 @@ func TestSendFreed(t *testing.T) {
 				t.Errorf("no %q in the log: %s", tt.log, logs.String())
 			}
 		})
+	}
+}
+
+func (f *fakeHolds) GiveFreedCourts(ctx context.Context, clubID int64, now time.Time) ([]store.Given, error) {
+	if dl, ok := ctx.Deadline(); !ok || time.Until(dl) <= receiveTimeout || !now.Equal(clock) {
+		f.t.Errorf("deadline %v, now %v: want the rest of the pass and the clock", dl, now)
+	}
+	f.given = append(f.given, clubID)
+	switch clubID {
+	case 2:
+		return nil, errors.New("database is down")
+	case 3:
+		until := clock.Add(15 * time.Minute)
+		return []store.Given{{UserID: 42, Booking: store.Booking{ID: 77, CourtIDs: []int64{9}, HeldUntil: &until}}}, nil
+	}
+	return nil, nil
+}
+
+func (q *fakeQueue) Receive(ctx context.Context) ([]queue.Received, error) {
+	if dl, ok := ctx.Deadline(); !ok || time.Until(dl) > receiveTimeout {
+		return nil, errors.New("no own time limit")
+	}
+	return q.messages, q.receiveErr
+}
+
+func (q *fakeQueue) Delete(_ context.Context, receipt string) error {
+	if q.order != nil && len(*q.order) <= len(q.deleted) {
+		return errors.New("deleted before the court is given")
+	}
+	q.deleted = append(q.deleted, receipt)
+	return nil
+}
+
+// Every message is worked on, a failed one is not deleted and does not stop the others,
+// also when some messages could not be read. Who got a court is told.
+func TestGiveCourts(t *testing.T) {
+	db := &fakeHolds{t: t, passes: []func() (int64, error){func() (int64, error) { return 0, nil }}}
+	message := func(club int64, receipt string) queue.Received {
+		return queue.Received{Court: store.FreedCourt{ID: club, ClubID: club}, Receipt: receipt}
+	}
+	q := &fakeQueue{messages: []queue.Received{message(1, "a"), message(2, "b"), message(3, "c")},
+		receiveErr: errors.New("one is not JSON"), order: &db.given}
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	runPass(logger, Courts(logger, db, q), clock)
+	if !slices.Equal(db.given, []int64{1, 2, 3}) || !slices.Equal(q.deleted, []string{"a", "c"}) {
+		t.Errorf("gave in clubs %v, deleted %q, want all three and a, c", db.given, q.deleted)
+	}
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	want := []string{"one is not JSON", "database is down", "notify: a court is held for you, pay for it\" user=42 booking=77 courts=[9]"}
+	if len(lines) != len(want) {
+		t.Fatalf("%d lines in the log, want %d:\n%s", len(lines), len(want), logs.String())
+	}
+	for i, w := range want {
+		if !strings.Contains(lines[i], w) || strings.Contains(lines[i], "level=ERROR") != (i < 2) {
+			t.Errorf("line %d: %s, want %q", i, lines[i], w)
+		}
 	}
 }

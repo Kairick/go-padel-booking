@@ -1,9 +1,10 @@
-// Package queue sends messages to SQS, the message queue of AWS.
+// Package queue sends messages to SQS, the message queue of AWS, and reads them.
 package queue
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -24,7 +25,7 @@ type message struct {
 	End     time.Time `json:"end"`
 }
 
-// SQS sends messages to one queue.
+// SQS sends messages to one queue and reads them from it.
 type SQS struct {
 	client *sqs.Client
 	url    string
@@ -51,6 +52,54 @@ func (q *SQS) Send(ctx context.Context, f store.FreedCourt) error {
 	_, err = q.client.SendMessage(ctx, &sqs.SendMessageInput{QueueUrl: aws.String(q.url), MessageBody: aws.String(string(body))})
 	if err != nil {
 		return fmt.Errorf("queue: send message %d: %w", f.ID, err)
+	}
+	return nil
+}
+
+// Received is a message that was read. SQS hides it for 30 seconds and shows it again
+// after that, unless it is deleted by its Receipt.
+type Received struct {
+	Court   store.FreedCourt
+	Receipt string
+}
+
+// Receive returns up to 10 messages. If there are none, it waits for them for a second.
+// It may return both messages and an error: the error is then about those that cannot be
+// read, they stay in the queue.
+func (q *SQS) Receive(ctx context.Context) ([]Received, error) {
+	out, err := q.client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
+		QueueUrl: aws.String(q.url), MaxNumberOfMessages: 10,
+		// Long polling: without it SQS asks only some of its servers and may miss a message.
+		WaitTimeSeconds: 1,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("queue: receive: %w", err)
+	}
+	var list []Received
+	var bad []error
+	for _, m := range out.Messages {
+		var b message
+		if err := json.Unmarshal([]byte(aws.ToString(m.Body)), &b); err != nil {
+			bad = append(bad, fmt.Errorf("queue: message %s: %w", aws.ToString(m.MessageId), err))
+			continue
+		}
+		if b.ClubID <= 0 { // {} is JSON too
+			bad = append(bad, fmt.Errorf("queue: message %s: no club_id", aws.ToString(m.MessageId)))
+			continue
+		}
+		list = append(list, Received{
+			Court:   store.FreedCourt{ID: b.ID, ClubID: b.ClubID, CourtID: b.CourtID, Start: b.Start, End: b.End},
+			Receipt: aws.ToString(m.ReceiptHandle),
+		})
+	}
+	return list, errors.Join(bad...) // nil if there are no bad ones
+}
+
+// Delete removes a message for good: its work is done.
+func (q *SQS) Delete(ctx context.Context, receipt string) error {
+	_, err := q.client.DeleteMessage(ctx, &sqs.DeleteMessageInput{QueueUrl: aws.String(q.url), ReceiptHandle: aws.String(receipt)})
+	if err != nil {
+		return fmt.Errorf("queue: delete: %w", err)
 	}
 	return nil
 }
