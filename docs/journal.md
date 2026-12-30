@@ -907,3 +907,19 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] `addFreedCourts` is called by the cancel, by the worker that expires holds, and by `expireHolds` (a new booking or a late payment removes an overdue hold). A message means "look here", not "it is free": a new booking may have taken the court already.
 - [agent → owner] `CancelBooking` now decides in Go. The row is locked first: otherwise a payment that comes at this moment would be missed, and the money not returned.
 - [agent] Checks: the old and the new cancel on 288 combinations (status, page, refund, time, user) give the same results; 16 mutations, each fails a test; the migration up, down, up; `make vet test lint` green. The compose service: two courts cancelled with `curl` → two rows, the cancel again → no more; an overdue hold → the worker wrote one.
+
+## 2026-12-30 — Task 5-2b brief: from the outbox to SQS
+
+- [agent] Options. Who creates the queue: A a separate step of compose, as Terraform will do in the real AWS; B the service at start. Sent rows: A keep, with `sent_at`; B delete. Recommended A and A.
+- [agent → owner] Accepted A and A: looks reasonable.
+- [agent] Found in the emulator: queues are in memory; its certificate is only for `localhost`; it sends usage statistics to AWS unless it is told not to. Switched off, the owner was told and did not object. In the runs of 14.12 it was on.
+
+## 2026-12-30 — Task 5-2b: the worker sends freed courts to SQS (issue #92)
+
+- [agent] Each pass takes up to 10 rows, the oldest first: SQS, then `sent_at`. The first failure ends the sending until the next pass. A crash in between sends the message twice; its `id` is the id of the row, so a repeat can be recognised.
+- [agent] Before the steps with Stripe, at most 1 second of the 5: a queue that hangs does not stop refunds.
+- [agent] `aws-sdk-go-v2`, package `internal/queue`. The address and the keys come from the `AWS_*` variables: the same code for the emulator and the real AWS. `SQS_QUEUE_URL` is optional, without it the rows wait (`make run`).
+- [agent] compose: `aws-emulator`, `queue` (creates the queue and exits), and `api` in the network of the emulator, because of the certificate. The price: when the emulator is restarted, `api` is cut off until the next `make up`. Local only.
+- [agent] The image grew from 9 to 17.5 MB: the AWS library.
+- [agent] Checks: 14 mutations, one survived (no own time limit for the queue), the test is stronger now; `make vet test lint` green. The compose service: two courts cancelled → both messages in the queue in 4 seconds; the emulator frozen → an error in the log, `/ready` 200, the row waits; unfrozen → it arrives; the emulator restarted → `make up` brings the queue and the service back.
+- [agent] Codex review of PR #93, five findings. Fixed: (1) the queue had taken its second from the refunds: closing pages now has at most 2 seconds, not 3, so refunds keep their 2; (2) a message taken by SQS at the last moment was not marked and would be sent on every pass: the mark has the time of the whole pass now; (3) the image of the emulator was built only for Apple Silicon. Not confirmed: after a restart of the emulator `make up` does not restart `api`; checked again with a real message, it does. Not fixed: `SQS_QUEUE_URL=https://` passes the check; it is seen in the log on the first message.

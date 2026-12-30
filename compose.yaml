@@ -1,7 +1,20 @@
 # Local development only: `make up` / `make down`.
+
+# How the AWS library and CLI find the emulator. It makes new keys and a new
+# certificate at every start and writes them to its home folder.
+x-aws-env: &aws-env
+  AWS_ENDPOINT_URL: https://localhost:9297
+  AWS_REGION: us-east-1
+  AWS_SHARED_CREDENTIALS_FILE: /home/emulator/.aws/emulator/9297/emulator_credentials
+  AWS_CA_BUNDLE: /home/emulator/.aws/emulator/9297/ca.pem
+
 services:
   api:
     build: .
+    # The certificate of the emulator is only for "localhost", so api lives in the network
+    # of the emulator: for api, localhost:9297 is the emulator. Its port 8080 is there too.
+    network_mode: service:aws-emulator
+    user: "1000:0" # locally only: the emulator lets only its own user read its keys
     environment:
       LOG_FORMAT: json # one JSON object per line, as in production
       # Host "db" is the service name below; local-only password, as in POSTGRES_PASSWORD.
@@ -9,9 +22,13 @@ services:
       # A secret, from the file .env next to this one (not in git). Empty: no payments.
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-} # from .env too
-    ports:
-      - "127.0.0.1:8080:8080" # reachable only from this machine
+      SQS_QUEUE_URL: https://localhost:9297/000000000000/freed-courts
+      <<: *aws-env
+    volumes:
+      - aws-emulator-home:/home/emulator:ro
     depends_on:
+      queue:
+        condition: service_completed_successfully
       db:
         condition: service_healthy # start api after the database accepts connections
 
@@ -32,6 +49,40 @@ services:
       timeout: 3s
       retries: 15
 
+  # SQS on this machine instead of the real AWS. Everything is in memory: a restart
+  # loses the queue, then run `make up` again.
+  aws-emulator:
+    build: deploy/aws-emulator
+    image: aws-emulator:latest
+    environment:
+      EMULATOR_TELEMETRY: "off" # it would send usage statistics to AWS
+    ports:
+      - "127.0.0.1:8080:8080" # of api, reachable only from this machine
+    volumes:
+      - aws-emulator-home:/home/emulator
+    healthcheck:
+      test: ["CMD", "curl", "-fsk", "https://localhost:9297/__admin/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  # Creates the queue and exits. Not the job of the service: in the real AWS it is made by
+  # Terraform, and the service may only send. Creating it again changes nothing.
+  # Any other command: docker compose run --rm queue sqs list-queues
+  queue:
+    image: amazon/aws-cli:2.43.7
+    network_mode: service:aws-emulator
+    user: "1000:0"
+    environment:
+      HOME: /tmp
+      <<: *aws-env
+    volumes:
+      - aws-emulator-home:/home/emulator:ro
+    command: sqs create-queue --queue-name freed-courts
+    depends_on:
+      aws-emulator:
+        condition: service_healthy
+
   # Schema migrations (golang-migrate CLI image), run on demand: make migrate / make migrate-down.
   migrate:
     image: migrate/migrate:v4.20.1 # pinned: the same version locally and in CI
@@ -48,4 +99,5 @@ services:
         condition: service_healthy
 
 volumes:
+  aws-emulator-home:
   db-data:

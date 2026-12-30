@@ -23,6 +23,9 @@ type Config struct {
 	// StripeWebhookSecret is STRIPE_WEBHOOK_SECRET, optional: Stripe signs its messages to us
 	// with it. Without it they are not accepted. A secret: never log it.
 	StripeWebhookSecret string
+	// QueueURL is SQS_QUEUE_URL, optional: the queue for messages about freed courts.
+	// Without it they wait in the database.
+	QueueURL string
 }
 
 // Load reads the settings from the environment, using defaults for unset variables.
@@ -88,6 +91,11 @@ func Load() (Config, error) {
 	cfg.StripeWebhookSecret = os.Getenv("STRIPE_WEBHOOK_SECRET")
 	if s := cfg.StripeWebhookSecret; s != "" && !strings.HasPrefix(s, "whsec_") {
 		return Config{}, fmt.Errorf("STRIPE_WEBHOOK_SECRET: not a webhook secret, it must start with whsec_")
+	}
+
+	cfg.QueueURL = os.Getenv("SQS_QUEUE_URL")
+	if u := cfg.QueueURL; u != "" && !strings.HasPrefix(u, "https://") {
+		return Config{}, fmt.Errorf("SQS_QUEUE_URL: %q, want the full address of the queue that starts with https://", u)
 	}
 
 	return cfg, nil

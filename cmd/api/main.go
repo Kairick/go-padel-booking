@@ -19,6 +19,7 @@ import (
 	"github.com/Kairick/go-padel-booking/internal/config"
 	"github.com/Kairick/go-padel-booking/internal/httpapi"
 	"github.com/Kairick/go-padel-booking/internal/payment"
+	"github.com/Kairick/go-padel-booking/internal/queue"
 	"github.com/Kairick/go-padel-booking/internal/store"
 	"github.com/Kairick/go-padel-booking/internal/worker"
 )
@@ -66,6 +67,10 @@ func run(cfg config.Config, logger *slog.Logger) error {
 
 	st := store.New(pool)
 	pay := newPayments(cfg.StripeKey, cfg.StripeWebhookSecret, logger)
+	freed, err := newQueue(ctx, cfg.QueueURL, logger)
+	if err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Addr:    ":" + strconv.Itoa(cfg.Port),
 		Handler: httpapi.NewRouter(logger, pool, st, pay, time.Now),
@@ -88,7 +93,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	workerDone := make(chan struct{})
 	go func() {
 		defer close(workerDone) // a closed channel is "ready" for everybody who waits for it
-		worker.Run(ctx, time.NewTicker(worker.Interval).C, logger, st, pay, time.Now)
+		worker.Run(ctx, time.NewTicker(worker.Interval).C, logger, st, pay, freed, time.Now)
 	}()
 
 	err = serve(ctx, srv, ln, logger, stopTimeout)
@@ -135,6 +140,15 @@ func newPayments(key, webhookSecret string, logger *slog.Logger) payments {
 		logger.Warn("STRIPE_WEBHOOK_SECRET is not set, paid bookings will not be confirmed")
 	}
 	return payment.New(key, webhookSecret)
+}
+
+// newQueue returns nil if there is no queue. The type is the interface, see newPayments.
+func newQueue(ctx context.Context, url string, logger *slog.Logger) (worker.Queue, error) {
+	if url == "" {
+		logger.Warn("SQS_QUEUE_URL is not set, messages about freed courts wait in the database")
+		return nil, nil
+	}
+	return queue.New(ctx, url)
 }
 
 // openPool creates the one pool for the whole process, shared by all requests.

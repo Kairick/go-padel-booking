@@ -76,7 +76,9 @@ Local (Makefile):
 - `make run` — server on `:8080` with the local `DATABASE_URL`; check `curl -i localhost:8080/health` (process alive)
   and `/ready` (DB answers: 200, else 503)
 - `make up` — `docker compose up --build -d`: `api` (image from `Dockerfile`) + `db` (PostgreSQL 19,
-  user/password/db `padel`, local only), both bound to `127.0.0.1` (8080, 5432). Logs: `docker compose logs api`;
+  user/password/db `padel`, local only), both bound to `127.0.0.1` (8080, 5432), and `aws-emulator` (SQS, in memory) + `queue`
+  (creates the queue `freed-courts` and exits). `api` lives in the network of the emulator: restarted the emulator → run `make up` again.
+  Look into the queue: `docker compose run --rm queue sqs receive-message --queue-url https://localhost:9297/000000000000/freed-courts`. Logs: `docker compose logs api`;
   psql: `docker compose exec db psql -U padel -d padel`
 - `make down` — `docker compose down`; DB data stays in the `db-data` volume (`docker compose down -v` deletes it)
 - `make migrate` — apply new migrations from `migrations/` (golang-migrate image, compose service `migrate`,
@@ -92,6 +94,7 @@ Env vars (`internal/config`): `PORT` (8080), `LOG_LEVEL` (info: debug/info/warn/
 read from `.env` in the root of the repo (gitignored), and so is `STRIPE_WEBHOOK_SECRET` (optional, a secret, `whsec_...`; without it paid
 bookings are not confirmed). Locally Stripe reaches us only through the CLI (`brew install stripe-cli`):
 `stripe listen --forward-to localhost:8080/stripe/webhook`, its secret: `stripe listen --print-secret`.
+`SQS_QUEUE_URL` (optional, `https://...`; without it messages about freed courts wait in `outbox`; set in compose; the AWS library also reads `AWS_*`).
 Invalid or missing value → error and exit code 1.
 Stop (Ctrl+C, SIGTERM): requests in flight get up to 8 seconds (`stopTimeout`), exit code 0, or 1 if some were cut off; a second
 signal kills at once (journal 2026-12-25, 4-2b). In fish: `env PORT=9090 make run`.
@@ -101,7 +104,7 @@ DB down at start is not fatal: the service starts, `/ready` is 503 until the DB 
 
 Decided at briefs; record each decision here with a link to its journal entry.
 - Go 1.27.5 (brew); golangci-lint 2.16.0 (brew)
-- Docker image: multi-stage, `golang:1.27.5-alpine` → `distroless/static-debian13:nonroot` (~9 MB, no shell);
+- Docker image: multi-stage, `golang:1.27.5-alpine` → `distroless/static-debian13:nonroot` (~18 MB, no shell);
   local PostgreSQL 19 via compose, password in `compose.yaml` (local only). See journal 0c-6.
 - Local Kubernetes: kind 0.33.0 (node k8s 1.37.0); kubectl 1.37.4 from brew
   (`/usr/local/bin/kubectl` symlink replaced — OrbStack updates may restore its own 1.33)
@@ -139,7 +142,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
   owner's decision. Whoever reads the list to give a court away must first lock the club row `FOR UPDATE` (journal 2026-12-30, 5-1a)
   `POST /clubs/{id}/waiting-list`: not later than `availability.CancelBefore` before the start, no number in the queue in the answer, owner's decision (5-1b)
 - A court became free: a row in `outbox`, written by `addFreedCourts` in the same transaction; any new code that moves a booking out of `held`/`confirmed`
-  must call it. No trigger, owner's decision (journal 2026-12-30, 5-2a)
+  must call it. No trigger, owner's decision (journal 2026-12-30, 5-2a). The worker sends the rows to SQS (`internal/queue`, `aws-sdk-go-v2`), first SQS, then
+  `sent_at`; a message may come twice; sent rows are kept, the queue is created outside of the service, owner's decisions (5-2b)
 - Decisions are made in Go, not by a `CASE` in an `UPDATE`: `SELECT ... FOR UPDATE`, `if`, `UPDATE`; for new code and queries that change anyway, owner's preference (5-2)
 - Repeated `POST`: required `Idempotency-Key` header (UUID), stored in `bookings`, unique per user (journal 2026-12-25, 2-6)
 - Queries: plain SQL through pgx, `Scan` by hand, package `internal/store` (journal 2026-12-17, 1-4)
