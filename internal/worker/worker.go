@@ -14,7 +14,8 @@ import (
 const passTimeout = 5 * time.Second
 
 // Pass is one round of work. Whatever goes wrong is logged, and the next pass tries again.
-type Pass func(ctx context.Context, now time.Time)
+// It returns false if anything went wrong, see Watch.
+type Pass func(ctx context.Context, now time.Time) (ok bool)
 
 // Run makes one pass per tick and returns when ctx is cancelled: start it in its own
 // goroutine. A pass that has begun is finished, a new one does not begin.

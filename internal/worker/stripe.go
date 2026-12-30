@@ -42,24 +42,26 @@ type Pages interface {
 // Stripe returns the pass that closes the payment pages of lost bookings and returns
 // the money.
 func Stripe(logger *slog.Logger, db StripeDB, pages Pages) Pass {
-	return func(ctx context.Context, now time.Time) {
+	return func(ctx context.Context, now time.Time) bool {
 		closeCtx, cancel := context.WithTimeout(ctx, closeTimeout)
 		defer cancel()
-		closePages(closeCtx, logger, db, pages, now)
-		refund(ctx, logger, db, pages, now) // also what closePages has just marked
+		closed := closePages(closeCtx, logger, db, pages, now)
+		refunded := refund(ctx, logger, db, pages, now) // also what closePages has just marked
+		return closed && refunded
 	}
 }
 
 // closePages closes the pages of expired and cancelled bookings, so that nobody pays
 // for a court that is not theirs any more. First Stripe, then our mark: if we stop in
 // between, the next pass closes the page again, which does no harm. The other order
-// could leave it open for good.
-func closePages(ctx context.Context, logger *slog.Logger, db StripeDB, pages Pages, now time.Time) {
+// could leave it open for good. false: see Pass.
+func closePages(ctx context.Context, logger *slog.Logger, db StripeDB, pages Pages, now time.Time) (ok bool) {
 	lost, err := db.PagesToClose(ctx, now.Add(-payment.PageAfterHold), pagesPerPass)
 	if err != nil {
 		logger.Error("worker: pages to close", "err", err)
-		return
+		return false
 	}
+	ok = true
 	for _, p := range lost {
 		err := pages.ClosePage(ctx, p.PageID)
 		switch {
@@ -73,28 +75,33 @@ func closePages(ctx context.Context, logger *slog.Logger, db StripeDB, pages Pag
 				logger.Warn("worker: a lost booking is paid, refund needed", "booking", p.BookingID)
 			default:
 				logger.Error("worker: confirm a late payment", "booking", p.BookingID, "err", err)
+				ok = false
 			}
 			continue // ConfirmBooking marks the page itself
 		case err != nil:
 			logger.Error("worker: close page", "booking", p.BookingID, "err", err)
+			ok = false
 			continue // this one stays for the next pass, the others are tried now
 		default:
 			logger.Info("worker: payment page closed", "booking", p.BookingID)
 		}
 		if err := db.MarkPageClosed(ctx, p.BookingID, now); err != nil {
 			logger.Error("worker: close page", "booking", p.BookingID, "err", err)
+			ok = false
 		}
 	}
+	return ok
 }
 
 // refund returns the money for lost bookings. First Stripe, then our mark, as in
 // closePages: a refund asked for twice is made once, a forgotten one is never made.
-func refund(ctx context.Context, logger *slog.Logger, db StripeDB, pages Pages, now time.Time) {
+func refund(ctx context.Context, logger *slog.Logger, db StripeDB, pages Pages, now time.Time) (ok bool) {
 	needed, err := db.RefundsNeeded(ctx, refundsPerPass)
 	if err != nil {
 		logger.Error("worker: refunds needed", "err", err)
-		return
+		return false
 	}
+	ok = true
 	for _, p := range needed {
 		err := pages.Refund(ctx, p.PageID)
 		if err == nil {
@@ -102,8 +109,10 @@ func refund(ctx context.Context, logger *slog.Logger, db StripeDB, pages Pages, 
 		}
 		if err != nil { // stays for the next pass
 			logger.Error("worker: refund", "booking", p.BookingID, "err", err)
+			ok = false
 			continue
 		}
 		logger.Info("worker: refunded", "booking", p.BookingID)
 	}
+	return ok
 }

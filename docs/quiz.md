@@ -809,3 +809,18 @@ Questions of the owner: does `newRegistry` have to return a pointer (it does, `N
 3. "How many messages wait to be sent now" and "how many bookings were created since the start": which one is a counter, which one a gauge? (where to look: the brief of 6-3)
    - [owner] Created is a counter, waiting is a gauge.
    - [agent] Right: the first only grows, the second goes up and down.
+
+## 2026-12-30 — Task 6-3b: see when a worker has stopped
+
+1. SQS hangs for a minute, the database and Stripe work. What do the lines `courts` and `stripe` show, and why differently? (where to look: `cmd/api/main.go:102-107`)
+   - [owner] Stripe works as usual; did not understand what `courts` measures.
+   - [agent] Right about Stripe. The meaning of the line had been explained badly: seconds since the last pass in which every step went well. The courts need SQS for two of their steps, so their line grows.
+2. The worker of the courts hangs and writes nothing. Why does its line grow all the same? (where to look: `internal/worker/health.go:28-31`, `deploy/grafana/dashboards/bookings.json:79`)
+   - [owner] It counts how long it has not worked, so the line grows.
+   - [agent] Nearly: the line grows, but the graph counts, not the worker: the time now minus the last time written.
+3. Stripe refuses again and again to return 40 GEL to Anna, the other refunds go through. What happens to the line `stripe`, is it right? (where to look: `internal/worker/stripe.go:97-118`)
+   - [owner] Not sure about the line; Stripe will be asked until it is done.
+   - [agent] Right about the tries. The line grows: no pass is fully good. And it should: Anna waits for her money.
+4. Asked after the explanation: the database is stopped for 30 seconds, then started. What do both lines do?
+   - [owner] They grow, then go down.
+   - [agent] Right. Not slowly: one good pass, and the line is at a few seconds at once.

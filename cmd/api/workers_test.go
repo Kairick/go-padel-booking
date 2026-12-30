@@ -19,8 +19,8 @@ func TestWorkersAreIndependent(t *testing.T) {
 			return c
 		}
 		jobs := make([]job, 2)
-		jobs[stuck] = job{tick(), func(context.Context, time.Time) { close(began); <-release }}
-		jobs[1-stuck] = job{tick(), func(context.Context, time.Time) { <-began; close(done) }}
+		jobs[stuck] = job{tick(), func(context.Context, time.Time) bool { close(began); <-release; return true }}
+		jobs[1-stuck] = job{tick(), func(context.Context, time.Time) bool { <-began; close(done); return true }}
 		workers := startWorkers(ctx, slog.New(slog.DiscardHandler), jobs)
 		select {
 		case <-done:

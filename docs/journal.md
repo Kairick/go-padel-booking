@@ -1014,3 +1014,12 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] `CountBookings` wraps the database: the same methods, only `CreateBooking` also counts. Neither the handler nor the store knows about metrics.
 - [agent] Not counted: a repeat with a known key, a wrong time (400, the database is not asked), holds given to the waiting list.
 - [agent] Checks: 11 mutations, each fails a test; `make vet test lint` green. The compose service: Anna books → `created` 1, her repeat changes nothing, Boris on the same court → 409 and `taken` 1, an unknown user → `refused` 1; the new dashboard "Padel: bookings" gives these numbers through Grafana.
+
+## 2026-12-30 — Task 6-3b: see when a worker has stopped (issue #106)
+
+- [agent] Split again: 6-3b the workers, 6-3c unsent rows of `outbox` and the length of the queue.
+- [agent] `worker_last_success_timestamp_seconds` for `courts` and `stripe`: when the last pass without a single error began. A pass now says whether all went well (`bool`, not an `error` as in the brief: the errors are in the log already, with their details). `worker.Watch` wraps the pass, as `CountBookings` wraps the database.
+- [agent] The service keeps the time, not the age: the age is counted by the graph, `time() - ...`, so it grows even if the worker is stuck.
+- [agent] One refund that Stripe always refuses keeps the Stripe worker "broken": right, somebody waits for the money.
+- [agent] Checks: 21 mutations, two survived (the lists of pages and of refunds failed together in the test), the test is stronger now; `make vet test lint` green. The compose service: the database stopped → both lines grow; SQS frozen → only the courts grow, Stripe goes on; both are back → normal again by itself.
+- [agent] Codex review of PR #107: nothing found. The first runs hung: the model `gpt-6.2-sol` was at capacity, and Codex waits 5 minutes before each new try. [owner] Asked to stop all the processes of Codex and try again. That did not help; another model, `gpt-6.1-sol`, did.
