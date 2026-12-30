@@ -1048,3 +1048,20 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Checks: 15 mutations, each fails a test; `make vet test lint` green. The compose service: somebody holds the row of the court, a booking takes 996 ms → the trace shows 980 of them on `SELECT id FROM courts ... FOR NO KEY UPDATE`; no values in it; Tempo stopped → requests are answered as before, a warning in the log, a stop with code 0. The page was looked at in a browser. No test in Go covers that the pool is connected to `otelpgx`, only this check does.
 - [agent] The image is 38.1MB, it was 19.7 MB. Tempo takes about 30 MB of memory.
 - [agent] Codex review of PR #111: nothing found.
+
+## 2026-12-30 — Task 6-5 brief: the trace through outbox and SQS
+
+- [agent] The number of the trace is in `ctx`, and `ctx` is gone when the request is over. So the number is kept next to the data, in the row of `outbox` and in the message, and the worker puts it back into its `ctx`.
+- [agent] Options. A the worker goes on with the same trace: the whole story in one picture, but if the queue stood for an hour, the trace is an hour long; B a trace of its own with a link to the first. Recommended A.
+- [owner] Chose A: it is logical to go on with the same trace.
+
+## 2026-12-30 — Task 6-5: the trace through outbox and SQS (issue #112)
+
+- [agent] Migration 000014: `outbox.traceparent`, the standard short string of OpenTelemetry; the message in SQS has the same field. The package `tracectx` turns `ctx` into the string and back.
+- [agent] Two new steps: "send freed court" and "give freed court", the second one hangs on the first. A hold that the worker has expired has no request, its trace begins with the sending.
+- [agent] A failed sending is not recorded: it is tried every 2 seconds, an hour without SQS would add up to 1800 steps. The log has it. A failed giving is recorded as an error.
+- [agent] The first query of a kind on a connection has a second line of the same name inside: PostgreSQL prepares it, later ones do not.
+- [agent] Tempo leaves the last 30 seconds out of the list of requests; locally it is 1 second now, so a new request is in the list in about 15 seconds.
+- [agent] Checks: 15 mutations, each fails a test, one more does not compile; the migration up, down, up; `make vet test lint` green. The compose service: Anna waits, Boris cancels → one trace: his request 5 ms, 1.6 seconds of waiting for the worker, the message sent, a hold for Anna. She does not pay → a trace that begins with the sending. The page was looked at in a browser.
+- [agent] The migration goes first, then the new service: the old one does not mind the column, the new one needs it.
+- [agent] Codex review of PR #113: nothing found.

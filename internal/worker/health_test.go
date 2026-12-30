@@ -89,7 +89,7 @@ func TestPassResult(t *testing.T) {
 			logger := slog.New(slog.DiscardHandler)
 			pass := Stripe(logger, &tt.db, &fakePages{t: t, errs: map[string]error{"p": tt.page}})
 			if tt.q != nil {
-				pass = Courts(logger, &tt.db, tt.q)
+				pass = Courts(logger, noTrace, &tt.db, tt.q)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), passTimeout)
 			defer cancel()
@@ -101,7 +101,7 @@ func TestPassResult(t *testing.T) {
 	for _, err := range []error{nil, down} { // without a queue
 		db := &fakeHolds{t: t, passes: []func() (int64, error){func() (int64, error) { return 1, err }}}
 		ctx, cancel := context.WithTimeout(context.Background(), passTimeout)
-		if ok := Courts(slog.New(slog.DiscardHandler), db, nil)(ctx, clock); ok != (err == nil) {
+		if ok := Courts(slog.New(slog.DiscardHandler), noTrace, db, nil)(ctx, clock); ok != (err == nil) {
 			t.Errorf("no queue, expire holds: %v, ok = %v", err, ok)
 		}
 		cancel()

@@ -158,7 +158,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
   are counted by the worker of the courts (`worker.CountBacklog`, 6-3c). Prometheus and Grafana start with `make up`, dashboards are files in `deploy/grafana`,
   owner's decisions (6-2)
 - Traces: OpenTelemetry (`httpapi.TraceRequests`, `otelpgx`) → Tempo, looked at in Grafana (dashboard `Padel: traces`), owner's decisions; queries are recorded
-  without values; pass the `ctx` of the request to every query, or it is not in the trace (journal 2026-12-30, 6-4)
+  without values; pass the `ctx` of the request to every query, or it is not in the trace (journal 2026-12-30, 6-4). Through `outbox` and SQS
+  the trace goes as a string, `internal/tracectx`; the worker goes on with the same trace, owner's decision (6-5)
 - IaC: Terraform 1.17.3 (hashicorp tap)
 - AWS: CLI 2.43.7; local AWS Emulator built from `deploy/aws-emulator/Dockerfile`, HTTPS :9297,
   in-memory. Load `deploy/aws-emulator/env.fish` only in a separate shell, never the main one.

@@ -25,6 +25,7 @@ type message struct {
 	CourtID int64     `json:"court_id"`
 	Start   time.Time `json:"start"` // UTC
 	End     time.Time `json:"end"`
+	Trace   string    `json:"traceparent,omitempty"`
 }
 
 // SQS sends messages to one queue and reads them from it.
@@ -47,7 +48,7 @@ func New(ctx context.Context, queueURL string) (*SQS, error) {
 // Send puts one freed court into the queue. nil means SQS has stored it. The library
 // repeats a failed request by itself: ctx must have a deadline.
 func (q *SQS) Send(ctx context.Context, f store.FreedCourt) error {
-	body, err := json.Marshal(message{ID: f.ID, ClubID: f.ClubID, CourtID: f.CourtID, Start: f.Start.UTC(), End: f.End.UTC()})
+	body, err := json.Marshal(message{ID: f.ID, ClubID: f.ClubID, CourtID: f.CourtID, Start: f.Start.UTC(), End: f.End.UTC(), Trace: f.Trace})
 	if err != nil {
 		return fmt.Errorf("queue: message %d: %w", f.ID, err)
 	}
@@ -90,7 +91,7 @@ func (q *SQS) Receive(ctx context.Context) ([]Received, error) {
 			continue
 		}
 		list = append(list, Received{
-			Court:   store.FreedCourt{ID: b.ID, ClubID: b.ClubID, CourtID: b.CourtID, Start: b.Start, End: b.End},
+			Court:   store.FreedCourt{ID: b.ID, ClubID: b.ClubID, CourtID: b.CourtID, Start: b.Start, End: b.End, Trace: b.Trace},
 			Receipt: aws.ToString(m.ReceiptHandle),
 		})
 	}

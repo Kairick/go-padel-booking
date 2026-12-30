@@ -20,3 +20,8 @@ storage:
 
 usage_report:
   reporting_enabled: false # it would send usage statistics
+
+# The list of the last requests leaves out the last 30 seconds by default: some traces may
+# not be complete yet. Here it is better to see them at once.
+query_frontend:
+  query_end_cutoff: 1s
