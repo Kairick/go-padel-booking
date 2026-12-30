@@ -119,8 +119,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
   later, before stage 8 (issue #42; journal 2026-12-25, 2-5 brief)
 - Hold: a new booking is `held` for 15 minutes (`availability.HoldFor`); overdue holds are removed by `CreateBooking` itself
   (`expireHolds`), readers must check `held_until` too, the status alone may be out of date (journal 2026-12-25, 4-1)
-- Background worker: `internal/worker`, a goroutine inside the service, every 10 seconds expires the other overdue holds
-  (journal 2026-12-25, 4-2a); a separate program by stage 7
+- Background workers: `internal/worker`, two goroutines inside the service, owner's idea (journal 2026-12-30, 5-3a): `Courts` every 2 seconds (expires
+  the other overdue holds, sends freed courts to SQS) and `Stripe` every 10 (closes pages, refunds); separate programs by stage 7
 - Money: whole units of the currency (40 = 40 GEL), integers, owner's decision; one price per club (`clubs.price_per_hour`,
   `currency`), the sum is fixed in `bookings.amount`. Stripe takes minor units: convert only at its boundary (journal 2026-12-25, 4-3).
   A club without a price takes no bookings; locally:

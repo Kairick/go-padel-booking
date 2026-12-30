@@ -923,3 +923,20 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] The image grew from 9 to 17.5 MB: the AWS library.
 - [agent] Checks: 14 mutations, one survived (no own time limit for the queue), the test is stronger now; `make vet test lint` green. The compose service: two courts cancelled → both messages in the queue in 4 seconds; the emulator frozen → an error in the log, `/ready` 200, the row waits; unfrozen → it arrives; the emulator restarted → `make up` brings the queue and the service back.
 - [agent] Codex review of PR #93, five findings. Fixed: (1) the queue had taken its second from the refunds: closing pages now has at most 2 seconds, not 3, so refunds keep their 2; (2) a message taken by SQS at the last moment was not marked and would be sent on every pass: the mark has the time of the whole pass now; (3) the image of the emulator was built only for Apple Silicon. Not confirmed: after a restart of the emulator `make up` does not restart `api`; checked again with a real message, it does. Not fixed: `SQS_QUEUE_URL=https://` passes the check; it is seen in the log on the first message.
+
+## 2026-12-30 — Task 5-3 brief: the court goes to the first in the list
+
+- [agent] SQS hides a message that was read for 30 seconds; whoever has done the work deletes it. A crash before that → the message comes again. Harmless: the hold and the removal from the list are one transaction. The list is read from the beginning, the first one for whom a court is free for the whole time gets it.
+- [agent] Options, not paid in 15 minutes: A the place is lost; B it stays. Who reads the queue: A our worker; B a separate goroutine. Recommended A and B.
+- [owner] Chose A. Why: it is a queue, if you walk away, you go to the end; did not see it, your problem.
+- [owner] Instead of the second choice proposed to look at the whole worker: what it does, what is urgent and what is not, and split it, for example in two.
+- [agent] Two groups: courts (expire holds, send, read the queue: seconds matter) and Stripe (close pages, refunds: they must not be forgotten, but can wait). Options: A two workers; B three, with a separate reader. Courts every: A 10 seconds; B 2 seconds. Recommended A, which changes the earlier advice: one pass can send and read at once, a separate reader is not faster. And B.
+- [owner] Agreed with both.
+- [agent] Split: 5-3a two workers, 5-3b choosing the first and holding, 5-3c reading the queue.
+
+## 2026-12-30 — Task 5-3a: two workers (issue #94)
+
+- [owner] The idea of the split. [agent] The code.
+- [agent] `worker.Run` runs any pass; `Courts` (every 2 seconds) and `Stripe` (every 10) are two passes, each in its own goroutine with its own 5 seconds. Stripe is not started without a key. A stop waits for both.
+- [agent] Closing pages has its 3 seconds back: it no longer shares them with the queue.
+- [agent] Checks: `sendFreed`, `closePages`, `refund` are word for word the old ones; 9 mutations, each fails a test; `make vet test lint` green. The compose service with `api.stripe.com` pointed at an address that never answers: the Stripe worker is stuck and logs errors, freed courts are sent in about 2 seconds all the same.
