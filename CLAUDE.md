@@ -138,6 +138,9 @@ Decided at briefs; record each decision here with a link to its journal entry.
 - Waiting list: table `waiting_list`, one place = any one court of the club for 1–3 hours, the queue goes by `id`; refused while a court is free,
   owner's decision. Whoever reads the list to give a court away must first lock the club row `FOR UPDATE` (journal 2026-12-30, 5-1a)
   `POST /clubs/{id}/waiting-list`: not later than `availability.CancelBefore` before the start, no number in the queue in the answer, owner's decision (5-1b)
+- A court became free: a row in `outbox`, written by `addFreedCourts` in the same transaction; any new code that moves a booking out of `held`/`confirmed`
+  must call it. No trigger, owner's decision (journal 2026-12-30, 5-2a)
+- Decisions are made in Go, not by a `CASE` in an `UPDATE`: `SELECT ... FOR UPDATE`, `if`, `UPDATE`; for new code and queries that change anyway, owner's preference (5-2)
 - Repeated `POST`: required `Idempotency-Key` header (UUID), stored in `bookings`, unique per user (journal 2026-12-25, 2-6)
 - Queries: plain SQL through pgx, `Scan` by hand, package `internal/store` (journal 2026-12-17, 1-4)
 - DB tests: testcontainers-go, one PostgreSQL container per test package (`TestMain`) (journal 2026-12-17, 1-4)

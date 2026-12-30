@@ -707,3 +707,17 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. Boris held the only court for 19:00 tomorrow 20 minutes ago and has not paid, the database still says `held`. Anna asks for a place. Which code, and which field of the booking tells us? (where to look: `internal/store/waiting.go:57-58`, `internal/httpapi/waiting.go:90`)
    - [owner] 409, the court is free; the status of the booking tells us.
    - [agent] The code is right, the field is not, the second time (5-1a, question 2): the status says `held`, that is "taken". `held_until` tells us: it is in the past. For later review.
+
+## 2026-12-30 — Task 5-2a: outbox
+
+0. [owner] asked about `outbox_to_send_idx`: is it a unique index, for the worker to find unsent events faster?
+   - [agent] For the worker, yes. Not unique but partial: `WHERE sent_at IS NULL` keeps only the unsent rows in it.
+1. Boris cancels, the status is changed, and the service crashes before `Commit`. What is in the database? (where to look: `internal/store/bookings.go:639-656`)
+   - [owner] The status is rolled back, and there is no row in `outbox`.
+   - [agent] Right.
+2. Anna presses "cancel", and her payment comes at the same moment. Why `FOR UPDATE`, what would happen to her money without it? (where to look: `internal/store/bookings.go:617-624`, `TestCancelWaitsForPayment`)
+   - [owner] It locks the row? Did not quite understand what it gives and what "the payment comes" means, a refund? Without it she probably would not see the refund.
+   - [agent] It locks the row, right, and the guess about the refund is right too. "The payment comes" is the webhook of Stripe: Anna has paid. Without the lock we read `held` (not paid), the webhook writes `confirmed`, and we cancel by the old answer, without a refund. The question used a term without explaining it. For later review.
+3. The hold of Boris ended at 12:15, the worker expired it at 12:15:08, then Boris pressed "cancel". How many times is the court in `outbox`, and which line decides? (where to look: `internal/store/bookings.go:648`)
+   - [owner] Not once: there is a check for the status `expired`, and the booking has it.
+   - [agent] The line is right, and the cancel indeed adds nothing. But the court is there once: the worker wrote it at 12:15:08.

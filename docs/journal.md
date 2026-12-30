@@ -891,3 +891,19 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Known: a repeat sent in the last hour gets 400, the place stays in the list.
 - [agent] Checks: 16 mutations, each fails a test; `make vet test lint` green. `curl` on the compose service: all courts free → 409; Boris takes all three → Anna 201, again → the same id, Boris 201; one hour of the two → 201; 4 hours, less than an hour before → 400; unknown user 401, unknown club 404; Boris cancels → Anna gets 409, the places stay: nobody serves the list until 5-3.
 - [agent] Codex review of PR #89, two findings. Fixed: the club is deleted between the look-up and the insert → 404, not 500. Not fixed: a club without courts gives a place in a list that never moves; known since 5-1a, clubs are set up by us.
+
+## 2026-12-30 — Task 5-2 brief: a message that a court is free
+
+- [agent] The booking is in PostgreSQL, the message goes to SQS, and they have no common transaction: a crash in between loses one of the two. So the message is first a row in the table `outbox`, written in the transaction that frees the court, and is sent later. The price: it may be sent twice, so 5-3 must not be hurt by a repeat. With one database the table alone would be enough; SQS is here to learn it, and because the worker becomes a separate program at stage 7.
+- [agent] Options. Who writes the row: A our SQL in the three places that free a court; B a trigger. Who sends: A the worker every 10 seconds; B a separate goroutine every second. Recommended A and A.
+- [owner] First leaned to the trigger: much of our logic is in SQL already. In Python they had it all in the code, so this is unfamiliar; asked what the worker does and what Stripe has to do with it. [agent] A query is called from Go and can be read there, a trigger cannot. Sending goes before the steps with Stripe, so a stuck Stripe does not hold it up.
+- [owner] Chose A and A. A decision like the `CASE` in the cancel query they would make in the code and then write the result.
+- [agent] Agreed, for new code and for queries that are changed anyway: `SELECT ... FOR UPDATE`, an `if` in Go, then the `UPDATE`.
+- [agent] Split: 5-2a the table and the writing, 5-2b SQS and the sending.
+
+## 2026-12-30 — Task 5-2a: outbox (issue #90)
+
+- [agent] Migration 000013: `outbox`, one row per freed court and time, `sent_at` is empty until it is sent. No foreign keys: they would lock the row of the club on every cancel, and 5-3 is going to lock it too, a way to a deadlock.
+- [agent] `addFreedCourts` is called by the cancel, by the worker that expires holds, and by `expireHolds` (a new booking or a late payment removes an overdue hold). A message means "look here", not "it is free": a new booking may have taken the court already.
+- [agent → owner] `CancelBooking` now decides in Go. The row is locked first: otherwise a payment that comes at this moment would be missed, and the money not returned.
+- [agent] Checks: the old and the new cancel on 288 combinations (status, page, refund, time, user) give the same results; 16 mutations, each fails a test; the migration up, down, up; `make vet test lint` green. The compose service: two courts cancelled with `curl` → two rows, the cancel again → no more; an overdue hold → the worker wrote one.
