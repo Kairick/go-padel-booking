@@ -875,3 +875,4 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] An overdue hold counts as a free court, as in `ListBusy`: `CreateBooking` will remove it.
 - [agent] Known: the user who has a place, while a court is free, gets the refusal but keeps the place. A club without courts puts people into a list that never moves; clubs are set up by us.
 - [agent] Checks: 17 mutations, each fails a test, one of them is "check before the insert"; the migration up, down, up; `make vet test lint` green. No endpoint yet, so no `curl`: 5-1b.
+- [agent] Codex review of PR #87, one finding, not fixed: the database accepts a place for four hours. The limit (`availability.MaxHours`) is a rule of the product and lives in `BookingTime`, as for bookings; the endpoint in 5-1b must call it, with a test for four hours.
