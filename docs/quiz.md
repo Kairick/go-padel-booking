@@ -792,8 +792,8 @@ Questions of the owner: does `newRegistry` have to return a pointer (it does, `N
    - [agent] Right: in the volume of Prometheus, which had already taken the numbers.
 2. In a minute `_count` grew from 1200 to 1500. How many requests per second does the graph show, why not draw 1500 itself? (where to look: `deploy/grafana/dashboards/http.json:94`)
    - [owner] Did not understand the question. [agent] Asked again in smaller steps, and what happens at night without requests.
-   - [owner] 300 came, 50 per second.
-   - [agent] 300 is right, per second it is 300 / 60 = 5. Not answered: at night `_count` stays at 1500 and the graph falls to 0, which is why the speed is drawn and not the number. For later review.
+   - [owner] 300 came, 50 per second. Then corrected this without a hint: 5.
+   - [agent] Right, 300 / 60 = 5. Not answered: at night `_count` stays at 1500 and the graph falls to 0, which is why the speed is drawn and not the number. For later review.
 3. Buckets: `le="0.1"` 80, `le="0.25"` 96, `le="0.5"` 100. How many took from 100 to 250 ms? Between which two numbers is the time in which 95 of 100 are answered? (where to look: `deploy/grafana/dashboards/http.json:165`)
    - [owner] 4 or 16, depending on what the parameters mean, forgot again.
    - [agent] 16; 4 is the next interval, 250-500 ms. The neighbours are subtracted now, unlike in 6-1. `le` is the upper limit in seconds. Explained: the 95% is between 100 and 250 ms, 80 are too few and 96 are enough.
