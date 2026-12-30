@@ -745,3 +745,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. The service is started without a Stripe key. How many workers run, do overdue holds expire? (where to look: `cmd/api/main.go:93-97`, `internal/worker/courts.go:37`)
    - [owner] One, the holds work, they are in the other worker.
    - [agent] Right.
+
+## 2026-12-30 — Task 5-3b: hold a freed court for the first in the list
+
+1. One court, free 19:00-20:00. Anna, the first, waits for 19:00-21:00, Boris, the second, for 19:00-20:00. Who gets the court, what about the other one? (where to look: `internal/store/give.go:95-101`, `internal/store/give_test.go:63`)
+   - [owner] Boris gets it, Anna waits further.
+   - [agent] Right.
+2. SQS delivers the same message twice. By the first one Anna got the court. What happens on the second, and why? (where to look: `internal/store/give.go:110`, `internal/store/give_test.go:128`)
+   - [owner] Nothing, the guarantee is at least once.
+   - [agent] Right that nothing happens. But "at least once" is why the second message comes, not why it is harmless. Harmless because Anna left the list in the same transaction in which she got the court.
+3. A booking locks the court first, then the club. What can happen if `GiveFreedCourts` locks the club first, then the courts? (where to look: `internal/store/give.go:57-66`)
+   - [owner] Somebody books the court and it cannot be taken. Did not understand how the logic differs from an ordinary booking.
+   - [agent] No: a deadlock. The booking has the court and waits for the club, we have the club and wait for the court. The logic does not differ, and the order must not either. That a booking locks the club at all is not visible in its code: the foreign key does it on `INSERT`. For later review.
