@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-var vars = []string{"PORT", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "SQS_QUEUE_URL"}
+var vars = []string{"PORT", "METRICS_PORT", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "SQS_QUEUE_URL"}
 
 const dbURL = "postgres://u:p@localhost:5432/db"
 
@@ -30,17 +30,17 @@ func TestLoad(t *testing.T) {
 		wantErr string // substring of the error; empty = no error
 	}{
 		{name: "defaults", env: nil,
-			want: Config{Port: 8080, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL}},
-		{name: "all set", env: map[string]string{"PORT": "9090", "LOG_LEVEL": "DEBUG", "LOG_FORMAT": "json"},
-			want: Config{Port: 9090, LogLevel: slog.LevelDebug, LogFormat: "json", DatabaseURL: dbURL}},
+			want: Config{Port: 8080, MetricsPort: 9091, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL}},
+		{name: "all set", env: map[string]string{"PORT": "9090", "METRICS_PORT": "9100", "LOG_LEVEL": "DEBUG", "LOG_FORMAT": "json"},
+			want: Config{Port: 9090, MetricsPort: 9100, LogLevel: slog.LevelDebug, LogFormat: "json", DatabaseURL: dbURL}},
 		{name: "stripe key", env: map[string]string{"STRIPE_SECRET_KEY": "sk_test_1"},
-			want: Config{Port: 8080, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL, StripeKey: "sk_test_1"}},
+			want: Config{Port: 8080, MetricsPort: 9091, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL, StripeKey: "sk_test_1"}},
 		{name: "stripe key empty", env: map[string]string{"STRIPE_SECRET_KEY": ""},
-			want: Config{Port: 8080, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL}},
+			want: Config{Port: 8080, MetricsPort: 9091, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL}},
 		{name: "webhook secret", env: map[string]string{"STRIPE_WEBHOOK_SECRET": "whsec_1"},
-			want: Config{Port: 8080, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL, StripeWebhookSecret: "whsec_1"}},
+			want: Config{Port: 8080, MetricsPort: 9091, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL, StripeWebhookSecret: "whsec_1"}},
 		{name: "queue", env: map[string]string{"SQS_QUEUE_URL": "https://sqs/1/q"},
-			want: Config{Port: 8080, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL, QueueURL: "https://sqs/1/q"}},
+			want: Config{Port: 8080, MetricsPort: 9091, LogLevel: slog.LevelInfo, LogFormat: "text", DatabaseURL: dbURL, QueueURL: "https://sqs/1/q"}},
 		{name: "queue by its name only", env: map[string]string{"SQS_QUEUE_URL": "freed-courts"}, wantErr: "SQS_QUEUE_URL"},
 		{name: "not a webhook secret", env: map[string]string{"STRIPE_WEBHOOK_SECRET": "sk_live_secret"}, wantErr: "STRIPE_WEBHOOK_SECRET"},
 		{name: "stripe live key", env: map[string]string{"STRIPE_SECRET_KEY": "sk_live_secret"}, wantErr: "STRIPE_SECRET_KEY"},
@@ -49,6 +49,8 @@ func TestLoad(t *testing.T) {
 		{name: "port not a number", env: map[string]string{"PORT": "abc"}, wantErr: "PORT"},
 		{name: "port empty", env: map[string]string{"PORT": ""}, wantErr: "PORT"},
 		{name: "port out of range", env: map[string]string{"PORT": "70000"}, wantErr: "PORT"},
+		{name: "metrics port not a number", env: map[string]string{"METRICS_PORT": "abc"}, wantErr: "METRICS_PORT"},
+		{name: "metrics port out of range", env: map[string]string{"METRICS_PORT": "0"}, wantErr: "METRICS_PORT"},
 		{name: "bad level", env: map[string]string{"LOG_LEVEL": "verbose"}, wantErr: "LOG_LEVEL"},
 		{name: "level with offset", env: map[string]string{"LOG_LEVEL": "INFO+100"}, wantErr: "LOG_LEVEL"},
 		{name: "bad format", env: map[string]string{"LOG_FORMAT": "xml"}, wantErr: "LOG_FORMAT"},

@@ -15,5 +15,5 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api
 # :nonroot runs as an unprivileged user.
 FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/api /api
-EXPOSE 8080
+EXPOSE 8080 9091
 ENTRYPOINT ["/api"]

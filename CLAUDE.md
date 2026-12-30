@@ -76,7 +76,7 @@ Local (Makefile):
 - `make run` — server on `:8080` with the local `DATABASE_URL`; check `curl -i localhost:8080/health` (process alive)
   and `/ready` (DB answers: 200, else 503)
 - `make up` — `docker compose up --build -d`: `api` (image from `Dockerfile`) + `db` (PostgreSQL 19,
-  user/password/db `padel`, local only), both bound to `127.0.0.1` (8080, 5432), and `aws-emulator` (SQS, in memory) + `queue`
+  user/password/db `padel`, local only), both bound to `127.0.0.1` (8080 and 9091 for metrics, 5432), and `aws-emulator` (SQS, in memory) + `queue`
   (creates the queue `freed-courts` and exits). `api` lives in the network of the emulator: restarted the emulator → run `make up` again.
   Look into the queue: `docker compose run --rm queue sqs receive-message --queue-url https://localhost:9297/000000000000/freed-courts`. Logs: `docker compose logs api`;
   psql: `docker compose exec db psql -U padel -d padel`
@@ -88,7 +88,7 @@ Local (Makefile):
 CI (`.github/workflows/ci.yml`) writes the same commands directly, by owner's choice (journal 0c-3):
 keep the two in sync when changing either. CI also builds the Docker image (`docker` job).
 
-Env vars (`internal/config`): `PORT` (8080), `LOG_LEVEL` (info: debug/info/warn/error),
+Env vars (`internal/config`): `PORT` (8080), `METRICS_PORT` (9091, `GET /metrics` for Prometheus, not for the internet), `LOG_LEVEL` (info: debug/info/warn/error),
 `LOG_FORMAT` (text: text/json), `DATABASE_URL` (required, no default; holds a password, never log it),
 `STRIPE_SECRET_KEY` (optional, a secret, never log it; only `sk_test_`/`rk_test_`; without it payments answer 503). For `make up` it is
 read from `.env` in the root of the repo (gitignored), and so is `STRIPE_WEBHOOK_SECRET` (optional, a secret, `whsec_...`; without it paid
@@ -149,6 +149,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
 - Repeated `POST`: required `Idempotency-Key` header (UUID), stored in `bookings`, unique per user (journal 2026-12-25, 2-6)
 - Queries: plain SQL through pgx, `Scan` by hand, package `internal/store` (journal 2026-12-17, 1-4)
 - DB tests: testcontainers-go, one PostgreSQL container per test package (`TestMain`) (journal 2026-12-17, 1-4)
+- Metrics: `prometheus/client_golang`, on a separate port, owner's decisions; labels only with few values, never a path or anything the client
+  invents (`httpapi.MeasureRequests`; journal 2026-12-30, 6-1)
 - IaC: Terraform 1.17.3 (hashicorp tap)
 - AWS: CLI 2.43.7; local AWS Emulator built from `deploy/aws-emulator/Dockerfile`, HTTPS :9297,
   in-memory. Load `deploy/aws-emulator/env.fish` only in a separate shell, never the main one.

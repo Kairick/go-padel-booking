@@ -72,9 +72,10 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	reg := newRegistry()
 	srv := &http.Server{
 		Addr:    ":" + strconv.Itoa(cfg.Port),
-		Handler: httpapi.NewRouter(logger, pool, st, pay, time.Now),
+		Handler: httpapi.MeasureRequests(reg, httpapi.NewRouter(logger, pool, st, pay, time.Now)),
 		// Without it a client can hold a connection open by sending headers slowly (Slowloris).
 		ReadHeaderTimeout: 5 * time.Second,
 		// The whole request, body included: without it a client that sends half of a
@@ -88,7 +89,14 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	logger.Info("listening", "addr", ln.Addr().String())
+	metricsLn, err := net.Listen("tcp", ":"+strconv.Itoa(cfg.MetricsPort))
+	if err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("metrics: %w", err)
+	}
+	// Stopped last but the database: the last requests are measured too.
+	defer startMetrics(metricsLn, reg, logger)()
+	logger.Info("listening", "addr", ln.Addr().String(), "metrics", metricsLn.Addr().String())
 
 	jobs := []job{{time.NewTicker(worker.CourtsInterval).C, worker.Courts(logger, st, freed)}}
 	if pay != nil {

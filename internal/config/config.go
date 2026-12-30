@@ -11,9 +11,11 @@ import (
 
 // Config holds all settings of the service.
 type Config struct {
-	Port      int        // PORT, 1–65535
-	LogLevel  slog.Level // LOG_LEVEL: debug, info, warn, error
-	LogFormat string     // LOG_FORMAT: text, json
+	Port int // PORT, 1–65535
+	// MetricsPort is METRICS_PORT, 1–65535: GET /metrics for Prometheus. Not for the internet.
+	MetricsPort int
+	LogLevel    slog.Level // LOG_LEVEL: debug, info, warn, error
+	LogFormat   string     // LOG_FORMAT: text, json
 	// DatabaseURL is DATABASE_URL, required: a PostgreSQL URL such as
 	// postgres://user:password@host:5432/db. It holds a password: never log it.
 	DatabaseURL string
@@ -32,20 +34,17 @@ type Config struct {
 // It returns an error naming the first variable that is invalid or required but missing.
 func Load() (Config, error) {
 	cfg := Config{
-		Port:      8080,
-		LogLevel:  slog.LevelInfo,
-		LogFormat: "text",
+		Port:        8080,
+		MetricsPort: 9091, // not 9090: that is the port of Prometheus itself
+		LogLevel:    slog.LevelInfo,
+		LogFormat:   "text",
 	}
 
-	if v, ok := os.LookupEnv("PORT"); ok {
-		port, err := strconv.Atoi(v)
-		if err != nil {
-			return Config{}, fmt.Errorf("PORT: %w", err)
-		}
-		if port < 1 || port > 65535 {
-			return Config{}, fmt.Errorf("PORT: %d is out of range 1-65535", port)
-		}
-		cfg.Port = port
+	if err := loadPort("PORT", &cfg.Port); err != nil {
+		return Config{}, err
+	}
+	if err := loadPort("METRICS_PORT", &cfg.MetricsPort); err != nil {
+		return Config{}, err
 	}
 
 	if v, ok := os.LookupEnv("LOG_LEVEL"); ok {
@@ -99,4 +98,21 @@ func Load() (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// loadPort reads the variable name into port; if it is not set, port keeps its default.
+func loadPort(name string, port *int) error {
+	v, ok := os.LookupEnv(name)
+	if !ok {
+		return nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if n < 1 || n > 65535 {
+		return fmt.Errorf("%s: %d is out of range 1-65535", name, n)
+	}
+	*port = n
+	return nil
 }

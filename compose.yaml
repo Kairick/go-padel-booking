@@ -58,6 +58,7 @@ services:
       EMULATOR_TELEMETRY: "off" # it would send usage statistics to AWS
     ports:
       - "127.0.0.1:8080:8080" # of api, reachable only from this machine
+      - "127.0.0.1:9091:9091" # its /metrics
     volumes:
       - aws-emulator-home:/home/emulator
     healthcheck:
