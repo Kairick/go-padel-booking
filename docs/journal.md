@@ -985,3 +985,17 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Checks: 18 mutations, each fails a test; `make vet test lint` green. The compose service: cancels of bookings 1 and 2 → one series with 2; an unknown path and an invented method → `none`; `/metrics` on 8080 → 404; a stop → exit code 0. The image is 19.7 MB.
 - [agent] Known: a request that breaks after its status was sent is counted with that status, the same as in the log.
 - [agent] Codex review of PR #101, one finding, not fixed: the port of metrics listens on all interfaces, so `make run` shows it to the local network, as 8080 already does. On `127.0.0.1` inside a container Prometheus could not reach it. In compose it is bound to this machine only; in Kubernetes and AWS the network must keep it closed.
+
+## 2026-12-30 — Task 6-2 brief: Prometheus and Grafana
+
+- [agent] Prometheus comes for `/metrics` every few seconds and keeps the history, Grafana asks Prometheus and draws. A counter only grows, so the graphs show `rate`, how fast it grows.
+- [agent] Options. The dashboard: A a file in the repo; B made by hand in the browser. Start: A always with `make up`; B a separate command. Recommended A and A.
+- [owner] Chose A and A. Why: they will be needed later anyway, and a file is a good solution for tests.
+
+## 2026-12-30 — Task 6-2: Prometheus and Grafana in compose (issue #102)
+
+- [agent] `deploy/prometheus/prometheus.yml`: every 5 seconds from `aws-emulator:9091` (`api` lives in its network). `deploy/grafana`: where the data is and the dashboard `http.json`, four panels: service up or down, requests per second, share of 5xx, 95% answer time.
+- [agent] Grafana has no volume, everything comes from the files. To look, no login; to edit, `admin`/`admin`, and the change must be exported into the file.
+- [agent] Found by a check: a single error 500 was not on the graph. Its series appears with 1 at once, and `rate` sees no growth. The option `created-timestamp-zero-ingestion` of Prometheus (experimental) puts a 0 before it. A managed Prometheus may not have it: remember at stage 8.
+- [agent] Checks on compose: every query of the dashboard asked through Grafana gives numbers; the database stopped → the share of errors grows, one 500 among some 45 requests → 2.5%; `api` stopped → 0, DOWN. Both take about 290 MB of memory. Not checked: how it looks in a browser.
+- [agent] Known: the first bucket is 5 ms and our answers are faster, so the 95% line stays at about 4.75 ms, "somewhere below 5 ms".

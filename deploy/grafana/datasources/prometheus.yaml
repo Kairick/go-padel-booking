@@ -1,0 +1,10 @@
+# Read by Grafana at start: where the data for the graphs is.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus # the dashboards refer to it by this name
+    type: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 5s # scrape_interval of prometheus.yml

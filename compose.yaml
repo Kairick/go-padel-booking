@@ -84,6 +84,34 @@ services:
       aws-emulator:
         condition: service_healthy
 
+  # Comes to api for its metrics and keeps their history. http://localhost:9090
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # A new series starts from 0, not from its first value. Without it the first error
+      # is not seen: the series appears with 1 at once, and rate() finds no growth.
+      - --enable-feature=created-timestamp-zero-ingestion
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus # the history survives `make down`
+
+  # Draws graphs of what is in Prometheus. http://localhost:3000: to look, no login is
+  # needed; to edit, log in as admin / admin.
+  # No volume: everything it needs is in the files.
+  grafana:
+    image: grafana/grafana:13.4.1
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false" # it would send usage statistics
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./deploy/grafana:/etc/grafana/provisioning:ro
+
   # Schema migrations (golang-migrate CLI image), run on demand: make migrate / make migrate-down.
   migrate:
     image: migrate/migrate:v4.20.1 # pinned: the same version locally and in CI
@@ -102,3 +130,4 @@ services:
 volumes:
   aws-emulator-home:
   db-data:
+  prometheus-data:

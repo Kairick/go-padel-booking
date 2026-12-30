@@ -1,0 +1,9 @@
+# Local development only. Where Prometheus takes the metrics from.
+global:
+  scrape_interval: 5s # how often it comes for /metrics; in production 15-60s is usual
+
+scrape_configs:
+  - job_name: api
+    static_configs:
+      # api lives in the network of the emulator (see compose.yaml), so its host name is this.
+      - targets: ["aws-emulator:9091"]
