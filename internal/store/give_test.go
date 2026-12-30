@@ -11,13 +11,7 @@ import (
 	"uuid"
 
 	"pgregory.net/rapid"
-
-	"github.com/Kairick/go-padel-booking/internal/availability"
 )
-
-func hours(from, to int) availability.Interval {
-	return availability.Interval{Start: at(from, 0), End: at(to, 0)}
-}
 
 // addPlace writes to the list directly: JoinWaitingList would refuse while a court is free.
 func addPlace(t *testing.T, user, club int64, from, to int) {
@@ -107,11 +101,18 @@ func TestGiveFreedCourts(t *testing.T) {
 			hold(w.t, w.anna, w.club, 19, 20, at(8, 0), w.one)
 			addPlace(w.t, w.anna, w.club, 19, 20)
 		}, "Anna 1 19-20", ""},
-		{"waits for another time", func(w world) {
-			addPlace(w.t, w.anna, w.club, 12, 13)
-			addPlace(w.t, w.boris, w.club, 21, 22)
+		{"waits for another time, both courts are taken then", func(w world) {
+			confirmed(w.t, hold(w.t, w.zoe, w.club, 21, 22, at(9, 0), w.one, w.two))
+			addPlace(w.t, w.anna, w.club, 21, 22)
 			free(w, w.zoeOne)
-		}, "", "Anna, Boris"},
+		}, "", "Anna"},
+		// Codex review of PR #97: the longer time of Boris must not go before Anna, though the
+		// message that came first may be about 18-20 only.
+		{"the first wants the last hour, the second wants more", func(w world) {
+			free(w, w.zoeOne)
+			addPlace(w.t, w.anna, w.club, 20, 21)
+			addPlace(w.t, w.boris, w.club, 18, 21)
+		}, "Anna 1 20-21", "Boris"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -125,7 +126,7 @@ func TestGiveFreedCourts(t *testing.T) {
 			tt.do(w)
 
 			for i, want := range []string{tt.given, ""} { // the second call is the same message again
-				list, err := testStore.GiveFreedCourts(ctx, w.club, hours(18, 21), at(9, 1))
+				list, err := testStore.GiveFreedCourts(ctx, w.club, at(9, 1))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -160,7 +161,7 @@ func TestGiveFreedCourtsStarted(t *testing.T) {
 	club, user := insertClub(t, "Started", "Asia/Tbilisi", "08:00", "22:00"), insertUser(t, "Anna")
 	insertCourt(t, club, "Court 1")
 	addPlace(t, user, club, 10, 12)
-	if given, err := testStore.GiveFreedCourts(context.Background(), club, hours(10, 12), at(10, 0)); err != nil || len(given) != 0 {
+	if given, err := testStore.GiveFreedCourts(context.Background(), club, at(10, 0)); err != nil || len(given) != 0 {
 		t.Errorf("got %+v, %v", given, err)
 	}
 }
@@ -201,7 +202,7 @@ func TestParallelGive(t *testing.T) {
 				check("book", err, ErrTimeTaken)
 			})
 			wg.Go(func() {
-				_, err := testStore.GiveFreedCourts(ctx, club, hours(10, 12), at(9, 0))
+				_, err := testStore.GiveFreedCourts(ctx, club, at(9, 0))
 				check("give", err)
 			})
 		}
@@ -212,7 +213,7 @@ func TestParallelGive(t *testing.T) {
 			})
 		}
 		wg.Wait()
-		if _, err := testStore.GiveFreedCourts(ctx, club, hours(10, 12), at(9, 0)); err != nil {
+		if _, err := testStore.GiveFreedCourts(ctx, club, at(9, 0)); err != nil {
 			t.Fatal(err)
 		}
 		checkNobodyMissed(t, club, courts, at(9, 0))
@@ -265,7 +266,7 @@ func TestGiveProperties(t *testing.T) {
 			waits[u] = [2]int{from, to}
 			addPlace(t, u, club, from, to)
 		}
-		given, err := testStore.GiveFreedCourts(ctx, club, hours(10, 17), at(9, 0))
+		given, err := testStore.GiveFreedCourts(ctx, club, at(9, 0))
 		if err != nil {
 			rt.Fatal(err)
 		}
@@ -306,7 +307,7 @@ func TestGiveWaitsForJoin(t *testing.T) {
 	var given []Given
 	var giveErr error
 	var wg sync.WaitGroup
-	wg.Go(func() { given, giveErr = testStore.GiveFreedCourts(ctx, club, hours(10, 11), at(9, 0)) })
+	wg.Go(func() { given, giveErr = testStore.GiveFreedCourts(ctx, club, at(9, 0)) })
 	waitBlockedBy(ctx, t, tx)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -334,7 +335,7 @@ func TestGiveLocksCourtsFirst(t *testing.T) {
 	}
 	var giveErr error
 	var wg sync.WaitGroup
-	wg.Go(func() { _, giveErr = testStore.GiveFreedCourts(ctx, club, hours(10, 11), at(9, 0)) })
+	wg.Go(func() { _, giveErr = testStore.GiveFreedCourts(ctx, club, at(9, 0)) })
 	waitBlockedBy(ctx, t, tx)
 	// NOWAIT: an error at once if the row is locked.
 	if _, err := testStore.pool.Exec(ctx, `SELECT 1 FROM clubs WHERE id = $1 FOR KEY SHARE NOWAIT`, club); err != nil {

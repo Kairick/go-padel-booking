@@ -30,19 +30,20 @@ type Given struct {
 	Booking Booking
 }
 
-// GiveFreedCourts is called when a court of the club became free for the time freed. It
-// walks the waiting list from the beginning and holds a court, as CreateBooking does, for
+// GiveFreedCourts is called when a court of the club became free. It walks the waiting
+// list of the club from the beginning and holds a court, as CreateBooking does, for
 // everybody for whom one is free for the whole time; they leave the list. Those who do not
-// fit stay. All or nothing: after an error nothing is given, call it again. A repeat is
+// fit stay. The whole list, not only those who wait for the freed time: otherwise the
+// second one, with a longer time, could take an hour that the first one waits for. All or nothing: after an error nothing is given, call it again. A repeat is
 // harmless: the first call has removed those served from the list.
-func (s *Store) GiveFreedCourts(ctx context.Context, clubID int64, freed availability.Interval, now time.Time) ([]Given, error) {
+func (s *Store) GiveFreedCourts(ctx context.Context, clubID int64, now time.Time) ([]Given, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("give freed courts: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	given, err := giveFreedCourts(ctx, tx, clubID, freed, now)
+	given, err := giveFreedCourts(ctx, tx, clubID, now)
 	if err != nil {
 		return nil, fmt.Errorf("give freed courts: club %d: %w", clubID, err)
 	}
@@ -52,7 +53,7 @@ func (s *Store) GiveFreedCourts(ctx context.Context, clubID int64, freed availab
 	return given, nil
 }
 
-func giveFreedCourts(ctx context.Context, tx pgx.Tx, clubID int64, freed availability.Interval, now time.Time) ([]Given, error) {
+func giveFreedCourts(ctx context.Context, tx pgx.Tx, clubID int64, now time.Time) ([]Given, error) {
 	// First the courts, from the smallest id up, then the club: CreateBooking takes them in
 	// this order too (the club through its foreign key). The other order is a deadlock.
 	// The courts: nobody books while we choose. The club: we wait for those who are
@@ -70,16 +71,13 @@ func giveFreedCourts(ctx context.Context, tx pgx.Tx, clubID int64, freed availab
 		err = row.Scan(&p.id, &p.userID, &p.time.Start, &p.time.End)
 		return p, err
 	}, `SELECT id, user_id, starts_at, ends_at FROM waiting_list
-		WHERE club_id = $1 AND starts_at > $2 AND starts_at < $4 AND ends_at > $3
-		ORDER BY id`, clubID, now, freed.Start, freed.End)
+		WHERE club_id = $1 AND starts_at > $2 ORDER BY id`, clubID, now)
 	if err != nil {
 		return nil, fmt.Errorf("waiting list: %w", err)
 	}
 	if len(places) == 0 {
 		return nil, nil
 	}
-	// A place may be longer than the freed time, by less than MaxHours on each side.
-	around := availability.MaxHours * time.Hour
 	busy, err := queryRows(ctx, tx, func(row pgx.CollectableRow) (t taken, err error) {
 		err = row.Scan(&t.courtID, &t.userID, &t.time.Start, &t.time.End)
 		return t, err
@@ -87,8 +85,8 @@ func giveFreedCourts(ctx context.Context, tx pgx.Tx, clubID int64, freed availab
 		FROM booking_courts bc JOIN bookings b ON b.id = bc.booking_id
 		WHERE bc.court_id = ANY($1) AND bc.status IN ('held', 'confirmed')
 		  AND (b.status = 'confirmed' OR b.held_until > $2)
-		  AND tstzrange(bc.starts_at, bc.ends_at) && tstzrange($3, $4)`,
-		courts, now, freed.Start.Add(-around), freed.End.Add(around))
+		  AND tstzrange(bc.starts_at, bc.ends_at) && tstzrange($2, NULL)`, // from now on
+		courts, now)
 	if err != nil {
 		return nil, fmt.Errorf("taken courts: %w", err)
 	}
