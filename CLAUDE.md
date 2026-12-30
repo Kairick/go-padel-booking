@@ -135,6 +135,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
   A paid one is refunded whole: the same `UPDATE` writes the debt, the answer has `refund` (`pending`/`done`), `GET /bookings` does not, owner's decision (journal 2026-12-29, 4-7)
 - Several courts: `court_ids` in `POST`, all or none, no limit on their number (3-1, 3-2b). A person always chooses the courts:
   no "any N free courts" mode, owner's decision (journal 2026-12-25, stage 3 closed)
+- Waiting list: table `waiting_list`, one place = any one court of the club for 1–3 hours, the queue goes by `id`; refused while a court is free,
+  owner's decision. Whoever reads the list to give a court away must first lock the club row `FOR UPDATE` (journal 2026-12-30, 5-1a)
 - Repeated `POST`: required `Idempotency-Key` header (UUID), stored in `bookings`, unique per user (journal 2026-12-25, 2-6)
 - Queries: plain SQL through pgx, `Scan` by hand, package `internal/store` (journal 2026-12-17, 1-4)
 - DB tests: testcontainers-go, one PostgreSQL container per test package (`TestMain`) (journal 2026-12-17, 1-4)
