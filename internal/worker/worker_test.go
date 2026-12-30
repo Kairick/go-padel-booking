@@ -214,7 +214,10 @@ func (f *fakeHolds) OutboxToSend(_ context.Context, limit int) ([]store.FreedCou
 	return f.outbox, nil
 }
 
-func (f *fakeHolds) MarkSent(_ context.Context, id int64, now time.Time) error {
+func (f *fakeHolds) MarkSent(ctx context.Context, id int64, now time.Time) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if !now.Equal(clock) {
 		f.t.Errorf("sent at %v, want %v", now, clock)
 	}
@@ -222,15 +225,24 @@ func (f *fakeHolds) MarkSent(_ context.Context, id int64, now time.Time) error {
 	return nil
 }
 
-// fakeQueue fails on the message failOn, or hangs on it until the deadline.
+// fakeQueue fails on the message failOn, or hangs on it until the deadline; it takes
+// the message slow, but only at the deadline.
 type fakeQueue struct {
 	failOn int64
+	slow   int64
 	hang   bool
 	got    []int64
 }
 
 func (q *fakeQueue) Send(ctx context.Context, f store.FreedCourt) error {
 	q.got = append(q.got, f.ID)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if f.ID == q.slow {
+		<-ctx.Done()
+		return nil
+	}
 	if f.ID != q.failOn {
 		return nil
 	}
@@ -252,6 +264,7 @@ func TestSendFreed(t *testing.T) {
 	}{
 		{"all sent", &fakeQueue{}, []int64{1, 2, 3}, []int64{1, 2, 3}, "count=3"},
 		{"the second fails", &fakeQueue{failOn: 2}, []int64{1, 2}, []int64{1}, "queue is down"},
+		{"the first is taken at the last moment", &fakeQueue{slow: 1}, []int64{1, 2}, []int64{1}, "deadline exceeded"},
 		{"the queue hangs", &fakeQueue{failOn: 1, hang: true}, []int64{1}, nil, "deadline exceeded"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

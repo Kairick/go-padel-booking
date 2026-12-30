@@ -22,7 +22,7 @@ const passTimeout = 5 * time.Second
 
 // closeTimeout is the part of passTimeout for closing pages. The rest is left for the
 // refunds: if Stripe hangs on the pages, the customers still get their money.
-const closeTimeout = 3 * time.Second
+const closeTimeout = 2 * time.Second
 
 // pagesPerPass is how many payment pages one pass closes at most: a call to Stripe takes
 // about 0.3 seconds. The rest wait for the next pass.
@@ -32,7 +32,7 @@ const pagesPerPass = 10
 const refundsPerPass = 3
 
 // sendTimeout is the part of passTimeout for the queue: if it hangs, there is still time
-// for Stripe.
+// for Stripe. With closeTimeout it leaves 2 seconds for the refunds.
 const sendTimeout = time.Second
 
 // messagesPerPass is how many messages one pass sends at most, one call each.
@@ -102,9 +102,7 @@ func pass(logger *slog.Logger, db Bookings, pages Pages, queue Queue, now time.T
 		logger.Info("worker: holds expired", "count", n)
 	}
 	if queue != nil { // before Stripe, which may take all the time that is left
-		sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
-		sendFreed(sendCtx, logger, db, queue, now)
-		cancel()
+		sendFreed(ctx, logger, db, queue, now)
 	}
 	if pages != nil {
 		closeCtx, cancel := context.WithTimeout(ctx, closeTimeout)
@@ -122,10 +120,14 @@ func sendFreed(ctx context.Context, logger *slog.Logger, db Bookings, queue Queu
 		logger.Error("worker: outbox", "err", err)
 		return
 	}
+	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout) // for all of them together
+	defer cancel()
 	sent := 0
 	for _, f := range list {
-		err := queue.Send(ctx, f)
+		err := queue.Send(sendCtx, f)
 		if err == nil {
+			// ctx, not sendCtx: a message taken at the last moment must still be marked,
+			// or a slow queue would get the same one on every pass.
 			err = db.MarkSent(ctx, f.ID, now)
 		}
 		if err != nil { // the queue is down for the others too: all wait for the next pass
