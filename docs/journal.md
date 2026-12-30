@@ -1022,4 +1022,4 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] The service keeps the time, not the age: the age is counted by the graph, `time() - ...`, so it grows even if the worker is stuck.
 - [agent] One refund that Stripe always refuses keeps the Stripe worker "broken": right, somebody waits for the money.
 - [agent] Checks: 21 mutations, two survived (the lists of pages and of refunds failed together in the test), the test is stronger now; `make vet test lint` green. The compose service: the database stopped → both lines grow; SQS frozen → only the courts grow, Stripe goes on; both are back → normal again by itself.
-- [agent] No Codex review of PR #107: two runs lost the connection to OpenAI and hung. [owner] Decided to go on without it. [agent] Read the diff once more instead, nothing found; this is not an independent look.
+- [agent] Codex review of PR #107: nothing found. The first runs hung: the model `gpt-6.2-sol` was at capacity, and Codex waits 5 minutes before each new try. [owner] Asked to stop all the processes of Codex and try again. That did not help; another model, `gpt-6.1-sol`, did.
