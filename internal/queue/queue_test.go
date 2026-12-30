@@ -116,3 +116,50 @@ func TestReceiveAndDelete(t *testing.T) {
 		t.Errorf("deleted %+v", deleted)
 	}
 }
+
+// Both the messages that can be read and those that are hidden are counted. An answer
+// without a number is an error, not a zero.
+func TestLength(t *testing.T) {
+	const visible, hidden = "ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"
+	for _, tt := range []struct {
+		name   string
+		answer map[string]string
+		want   int64
+		ok     bool
+	}{
+		{"both", map[string]string{visible: "2", hidden: "3"}, 5, true},
+		{"empty", map[string]string{visible: "0", hidden: "0"}, 0, true},
+		{"no hidden", map[string]string{visible: "2"}, 0, false},
+		{"no answer", nil, 0, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var asked struct {
+				QueueUrl       string
+				AttributeNames []string
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&asked)
+				w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+				if tt.answer == nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"Attributes": tt.answer})
+			}))
+			defer srv.Close()
+			setAWS(t, srv.URL)
+			const queueURL = "https://sqs.example/1/freed-courts"
+			q, err := New(context.Background(), queueURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, err := q.Length(context.Background())
+			if n != tt.want || (err == nil) != tt.ok {
+				t.Errorf("got %d, %v, want %d, ok %v", n, err, tt.want, tt.ok)
+			}
+			if asked.QueueUrl != queueURL || strings.Join(asked.AttributeNames, " ") != visible+" "+hidden {
+				t.Errorf("asked for %+v", asked)
+			}
+		})
+	}
+}

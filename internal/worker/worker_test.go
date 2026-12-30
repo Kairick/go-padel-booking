@@ -245,6 +245,8 @@ type fakeQueue struct {
 	receiveErr error
 	deleted    []string
 	deleteErr  error
+	length     int64
+	lengthErr  error
 	order      *[]int64 // the calls of GiveFreedCourts so far, to check that they come first
 	hang       bool
 	got        []int64
@@ -322,6 +324,13 @@ func (q *fakeQueue) Receive(ctx context.Context) ([]queue.Received, error) {
 		return nil, errors.New("no own time limit")
 	}
 	return q.messages, q.receiveErr
+}
+
+func (q *fakeQueue) Length(ctx context.Context) (int64, error) {
+	if dl, ok := ctx.Deadline(); !ok || time.Until(dl) > lengthTimeout {
+		return 0, errors.New("no own time limit")
+	}
+	return q.length, q.lengthErr
 }
 
 func (q *fakeQueue) Delete(_ context.Context, receipt string) error {

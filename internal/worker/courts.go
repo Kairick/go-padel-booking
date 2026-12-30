@@ -33,6 +33,7 @@ type CourtsDB interface {
 
 // Queue carries the messages about freed courts.
 type Queue interface {
+	QueueLength
 	Send(ctx context.Context, f store.FreedCourt) error
 	Receive(ctx context.Context) ([]queue.Received, error)
 	Delete(ctx context.Context, receipt string) error
