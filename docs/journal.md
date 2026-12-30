@@ -855,3 +855,23 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Known: the event of a payment, repeated after an ordinary cancel, writes "paid too late, refund needed" to the log; there is no second refund.
 - [agent] Checks: 7 mutations, each fails a test; `make vet test lint` green. Real Stripe, test mode, the payment made by `stripe trigger`, the bookings put into the database by hand: the event → `confirmed`; cancelled with `curl` → `pending`; the worker refunded it in 10 seconds; the cancel again → `done`; the event again → still one refund; a hold cancelled → no `refund`.
 - [agent] Codex review of PR #85, one finding, fixed: a broken refund mark made the test panic instead of failing with a message.
+
+## 2026-12-29 — Stage 5 is done in a short form
+
+- [owner] Doubted that a waiting list is needed at all: it is here mostly to learn queues. Decided: three tasks. 5-1 join the list, one court and a time; 5-2 the event "a court is free" through an outbox to SQS (AWS Emulator); 5-3 the worker holds the court for the first in the list. The notification is a line in the log. No leaving the list, no several courts.
+
+## 2026-12-30 — Task 5-1 brief: waiting list
+
+- [agent] Options, what a person waits for: A a certain court; B any one court of the club. If a court is free at this time already: A refuse, "book it"; B put into the list anyway. Recommended B and A.
+- [owner] Chose B and A. Why: courts may differ (a leaking roof, an old surface), but that is not so important here; there is no sense in waiting for what is free already. The interface shows the free courts first and only then offers the list.
+- [owner] Asked about two hours and several courts, and thinks several courts are not worth a queue. [agent] 1–3 hours in one place, as in a booking: a court must be free for the whole time. Several courts: no, as decided on 29.12.
+- [agent] The server checks for a free court too: what the person sees on the screen may be out of date.
+- [agent] Split: 5-1a database and store, 5-1b the endpoint.
+
+## 2026-12-30 — Task 5-1a: waiting list, database and store (issue #86)
+
+- [agent] Migration 000012: `waiting_list`, the queue goes by `id`. `UNIQUE` (club, time, user) instead of an idempotency key: nobody needs two places in one queue. A repeat keeps the place.
+- [agent] `JoinWaitingList`: first the `INSERT`, then the look at the courts, in one transaction; a court is free → rollback. The other way round, a court freed in between would be missed. For 5-3: lock the club row `FOR UPDATE` before reading the list, then the worker waits for those who are joining right now (the foreign key locks the same row).
+- [agent] An overdue hold counts as a free court, as in `ListBusy`: `CreateBooking` will remove it.
+- [agent] Known: the user who has a place, while a court is free, gets the refusal but keeps the place. A club without courts puts people into a list that never moves; clubs are set up by us.
+- [agent] Checks: 17 mutations, each fails a test, one of them is "check before the insert"; the migration up, down, up; `make vet test lint` green. No endpoint yet, so no `curl`: 5-1b.
