@@ -1000,3 +1000,17 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Checks on compose: every query of the dashboard asked through Grafana gives numbers; the database stopped → the share of errors grows, one 500 among some 45 requests → 2.5%; `api` stopped → 0, DOWN. Both take about 290 MB of memory. Not checked: how it looks in a browser.
 - [agent] Known: the first bucket is 5 ms and our answers are faster, so the 95% line stays at about 4.75 ms, "somewhere below 5 ms".
 - [agent] Codex review of PR #103, one finding, fixed: every graph looked one minute back, so on a week, where the points are more than a minute apart, a short burst of errors could fall between them. The window is `$__rate_interval` now: Grafana makes it longer together with the step, 20 seconds at the least.
+
+## 2026-12-30 — Task 6-3 brief: metrics of bookings, the queue and the workers
+
+- [agent] HTTP shows neither why a booking was refused (409 is both "taken" and "the club has no price") nor that a worker has stopped: nobody calls it. New kind of metric: a gauge, the value now, up and down.
+- [agent] Options. A broken worker: A count its errors; B keep the time of the last successful pass, which also catches a worker that is stuck and silent. The number of unsent rows in `outbox`: A the worker counts them in every pass; B a query each time Prometheus comes, so `/metrics` hangs together with the database. Recommended B and A.
+- [agent → owner] Accepted B and A: the reasoning sounds fine.
+- [agent] Split: 6-3a attempts to book, 6-3b outbox, queue, workers.
+
+## 2026-12-30 — Task 6-3a: attempts to book by result (issue #104)
+
+- [agent] The counter `booking_attempts_total` with `result`: `created`, `taken`, `no_price`, `repeat`, `refused`, `error`. All six are there from the start with 0, so the first one is seen by `rate` without the option of Prometheus from 6-2.
+- [agent] `CountBookings` wraps the database: the same methods, only `CreateBooking` also counts. Neither the handler nor the store knows about metrics.
+- [agent] Not counted: a repeat with a known key, a wrong time (400, the database is not asked), holds given to the waiting list.
+- [agent] Checks: 11 mutations, each fails a test; `make vet test lint` green. The compose service: Anna books → `created` 1, her repeat changes nothing, Boris on the same court → 409 and `taken` 1, an unknown user → `refused` 1; the new dashboard "Padel: bookings" gives these numbers through Grafana.

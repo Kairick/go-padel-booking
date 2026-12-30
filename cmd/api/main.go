@@ -73,9 +73,10 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	reg := newRegistry()
+	router := httpapi.NewRouter(logger, pool, httpapi.CountBookings(reg, st), pay, time.Now)
 	srv := &http.Server{
 		Addr:    ":" + strconv.Itoa(cfg.Port),
-		Handler: httpapi.MeasureRequests(reg, httpapi.NewRouter(logger, pool, st, pay, time.Now)),
+		Handler: httpapi.MeasureRequests(reg, router),
 		// Without it a client can hold a connection open by sending headers slowly (Slowloris).
 		ReadHeaderTimeout: 5 * time.Second,
 		// The whole request, body included: without it a client that sends half of a

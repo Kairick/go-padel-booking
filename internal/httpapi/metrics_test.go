@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -10,6 +12,8 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/Kairick/go-padel-booking/internal/store"
 )
 
 // series returns how many requests each pair "route status" has, and the total time.
@@ -93,5 +97,51 @@ func TestMeasureRequests(t *testing.T) {
 	}
 	if seconds < pause.Seconds() || seconds > most.Seconds() {
 		t.Errorf("got %v seconds, want from %v to %v", seconds, pause.Seconds(), most.Seconds())
+	}
+}
+
+// Every result has its own counter, all of them are there from the start, and the caller
+// gets exactly what the database answered.
+func TestCountBookings(t *testing.T) {
+	broken := errors.New("connection lost")
+	reg := prometheus.NewRegistry()
+	cat := &fakeCatalog{}
+	db := CountBookings(reg, cat)
+	want := map[string]float64{"created": 0, "taken": 0, "no_price": 0, "repeat": 0, "refused": 0, "error": 0}
+	check := func(after string) {
+		t.Helper()
+		families, err := reg.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]float64{}
+		for _, m := range families[0].GetMetric() {
+			got[m.GetLabel()[0].GetValue()] = m.GetCounter().GetValue()
+		}
+		if families[0].GetName() != "booking_attempts_total" || !maps.Equal(got, want) {
+			t.Errorf("after %s: %s = %v, want %v", after, families[0].GetName(), got, want)
+		}
+	}
+	check("start")
+
+	for _, tt := range []struct {
+		err    error
+		result string
+	}{
+		{nil, "created"}, {nil, "created"}, {store.ErrTimeTaken, "taken"}, {store.ErrNoPrice, "no_price"},
+		{store.ErrKeyUsed, "repeat"}, {store.ErrUnknownUser, "refused"}, {store.ErrNotFound, "refused"},
+		{broken, "error"}, {context.DeadlineExceeded, "error"},
+	} {
+		cat.bookErr = tt.err
+		req := store.NewBooking{UserID: 3, ClubID: 1, CourtIDs: []int64{7}}
+		b, err := db.CreateBooking(context.Background(), req, myNow)
+		if !errors.Is(err, tt.err) || (err == nil) != (b.ID == 15) {
+			t.Errorf("got booking %d, %v, want what the database said: %v", b.ID, err, tt.err)
+		}
+		if last := cat.booked[len(cat.booked)-1]; last.UserID != 3 || last.ClubID != 1 || !cat.bookedNow.Equal(myNow) {
+			t.Errorf("the database was asked for %+v at %v", last, cat.bookedNow)
+		}
+		want[tt.result]++
+		check(tt.result)
 	}
 }
