@@ -63,6 +63,10 @@ type fakeCatalog struct {
 	cancelErr  error
 	cancelArgs string // "user/booking"
 	cancelFrom time.Time
+
+	waiting []store.NewWaiting // what JoinWaitingList was given, see waiting_test.go
+	waitNow time.Time
+	waitErr error
 }
 
 func (f *fakeCatalog) record(ctx context.Context, id int64) {

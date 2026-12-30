@@ -695,3 +695,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. Court 1 is taken 14:00-15:00, court 2 15:00-16:00. Anna wants 14:00-16:00. A place in the list or a refusal? (where to look: `internal/store/waiting.go:54`)
    - [owner] She can play an hour on one court and move to the other: for the business it works, she should be able to book it. But the courts are free anyway, why does she not book them this way?
    - [agent] A good point, and she can: two bookings of one hour each. The answer to the question itself: a place in the list, because neither court is free for both hours.
+
+## 2026-12-30 — Task 5-1b: `POST /clubs/{id}/waiting-list`
+
+1. It is 18:30, all courts are taken. Anna wants a place in the list for 19:00 today. What does she get and why? (where to look: `internal/availability/booking.go:72-80`)
+   - [owner] 400: we decided not to give a place when less than an hour is left.
+   - [agent] Right. The reason for exactly an hour: later a paid booking cannot be cancelled, so a court hardly becomes free.
+2. Anna pressed the button "join the list" twice, and there is no `Idempotency-Key`. How many places, and what protects her? (where to look: `migrations/000012_create_waiting_list.up.sql:16-18`)
+   - [owner] One, protected by the `UNIQUE` in the database.
+   - [agent] Right. This closes question 1 of 5-1a.
+3. Boris held the only court for 19:00 tomorrow 20 minutes ago and has not paid, the database still says `held`. Anna asks for a place. Which code, and which field of the booking tells us? (where to look: `internal/store/waiting.go:57-58`, `internal/httpapi/waiting.go:90`)
+   - [owner] 409, the court is free; the status of the booking tells us.
+   - [agent] The code is right, the field is not, the second time (5-1a, question 2): the status says `held`, that is "taken". `held_until` tells us: it is in the past. For later review.

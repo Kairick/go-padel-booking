@@ -26,6 +26,9 @@ var (
 	ErrPastClosing    = errors.New("the booking would end after closing time")
 )
 
+// ErrTooLateToWait is the one more error of WaitingTime.
+var ErrTooLateToWait = errors.New("too late to wait for a court: the time starts in less than an hour")
+
 // BookingTime returns the interval of a booking that starts at start and lasts
 // the given number of hours, or an error if it cannot be booked. It looks the
 // time up in the grid of FreeSlots, so what can be booked is what is shown.
@@ -61,4 +64,18 @@ func BookingTime(s Schedule, start time.Time, hours int, now time.Time) (Interva
 		return Interval{}, ErrPastClosing
 	}
 	return Interval{Start: grid[first].Start, End: grid[last].End}, nil
+}
+
+// WaitingTime is BookingTime for the waiting list. The time must also be at least
+// CancelBefore away: later nobody can cancel a paid booking, so a court hardly
+// becomes free. Owner's decision.
+func WaitingTime(s Schedule, start time.Time, hours int, now time.Time) (Interval, error) {
+	slot, err := BookingTime(s, start, hours, now)
+	if err != nil {
+		return Interval{}, err
+	}
+	if slot.Start.Before(now.Add(CancelBefore)) {
+		return Interval{}, ErrTooLateToWait
+	}
+	return slot, nil
 }
