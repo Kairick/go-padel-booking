@@ -83,6 +83,10 @@ func (q *SQS) Receive(ctx context.Context) ([]Received, error) {
 			bad = append(bad, fmt.Errorf("queue: message %s: %w", aws.ToString(m.MessageId), err))
 			continue
 		}
+		if b.ClubID <= 0 { // {} is JSON too
+			bad = append(bad, fmt.Errorf("queue: message %s: no club_id", aws.ToString(m.MessageId)))
+			continue
+		}
 		list = append(list, Received{
 			Court:   store.FreedCourt{ID: b.ID, ClubID: b.ClubID, CourtID: b.CourtID, Start: b.Start, End: b.End},
 			Receipt: aws.ToString(m.ReceiptHandle),

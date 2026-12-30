@@ -87,7 +87,7 @@ func TestReceiveAndDelete(t *testing.T) {
 			sum := md5.Sum([]byte(body))
 			return map[string]string{"MessageId": id, "ReceiptHandle": "r-" + id, "Body": body, "MD5OfBody": hex.EncodeToString(sum[:])}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"Messages": []any{msg("m1", "not JSON"),
+		_ = json.NewEncoder(w).Encode(map[string]any{"Messages": []any{msg("m1", "not JSON"), msg("m0", "{}"),
 			msg("m2", `{"id":7,"club_id":2,"court_id":3,"start":"2026-12-31T15:00:00Z","end":"2026-12-31T17:00:00Z"}`)}})
 	}))
 	defer srv.Close()
@@ -98,8 +98,8 @@ func TestReceiveAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := q.Receive(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "m1") {
-		t.Errorf("error %v, want one about the message m1", err)
+	if err == nil || !strings.Contains(err.Error(), "m1") || !strings.Contains(err.Error(), "m0") {
+		t.Errorf("error %v, want one about the messages m1 and m0", err)
 	}
 	start := time.Date(2026, 12, 31, 15, 0, 0, 0, time.UTC)
 	want := Received{store.FreedCourt{ID: 7, ClubID: 2, CourtID: 3, Start: start, End: start.Add(2 * time.Hour)}, "r-m2"}
