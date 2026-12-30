@@ -5,9 +5,12 @@ import (
 	"net/http"
 	"runtime/debug"
 	"time"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
-// logRequests wraps next and logs one line per request: method, path, status, duration.
+// logRequests wraps next and logs one line per request: method, path, status, duration,
+// and the number of its trace, if there is one.
 func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -16,12 +19,16 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 		// In defer, so the line is written even when the request ends with a panic
 		// that recoverPanics passes on (an aborted connection).
 		defer func() {
-			logger.Info("request",
+			line := []any{
 				"method", r.Method,
 				"path", r.URL.Path,
 				"status", rec.Status(),
 				"duration", time.Since(start),
-			)
+			}
+			if sc := trace.SpanContextFromContext(r.Context()); sc.HasTraceID() {
+				line = append(line, "trace_id", sc.TraceID().String())
+			}
+			logger.Info("request", line...)
 		}()
 
 		next.ServeHTTP(rec, r) // the handler writes through rec, so rec sees the status

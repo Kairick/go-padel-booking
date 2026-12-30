@@ -28,6 +28,9 @@ type Config struct {
 	// QueueURL is SQS_QUEUE_URL, optional: the queue for messages about freed courts.
 	// Without it they wait in the database.
 	QueueURL string
+	// TracesURL is OTEL_EXPORTER_OTLP_ENDPOINT (the usual name in OpenTelemetry), optional:
+	// where the traces go. Without it there are none.
+	TracesURL string
 }
 
 // Load reads the settings from the environment, using defaults for unset variables.
@@ -95,6 +98,11 @@ func Load() (Config, error) {
 	cfg.QueueURL = os.Getenv("SQS_QUEUE_URL")
 	if u := cfg.QueueURL; u != "" && !strings.HasPrefix(u, "https://") {
 		return Config{}, fmt.Errorf("SQS_QUEUE_URL: %q, want the full address of the queue that starts with https://", u)
+	}
+
+	cfg.TracesURL = strings.TrimRight(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "/")
+	if u := cfg.TracesURL; u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		return Config{}, fmt.Errorf("OTEL_EXPORTER_OTLP_ENDPOINT: %q, want an address that starts with http:// or https://", u)
 	}
 
 	return cfg, nil

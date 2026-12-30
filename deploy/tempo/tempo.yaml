@@ -1,0 +1,22 @@
+# Local development only. Tempo keeps the traces; Grafana asks it on port 3200.
+server:
+  http_listen_port: 3200
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp: # OpenTelemetry; the service sends here
+      protocols:
+        http:
+          endpoint: "0.0.0.0:4318"
+
+storage:
+  trace:
+    backend: local # files; in production S3
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+
+usage_report:
+  reporting_enabled: false # it would send usage statistics
