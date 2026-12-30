@@ -797,3 +797,15 @@ Questions of the owner: does `newRegistry` have to return a pointer (it does, `N
 3. Buckets: `le="0.1"` 80, `le="0.25"` 96, `le="0.5"` 100. How many took from 100 to 250 ms? Between which two numbers is the time in which 95 of 100 are answered? (where to look: `deploy/grafana/dashboards/http.json:165`)
    - [owner] 4 or 16, depending on what the parameters mean, forgot again.
    - [agent] 16; 4 is the next interval, 250-500 ms. The neighbours are subtracted now, unlike in 6-1. `le` is the upper limit in seconds. Explained: the 95% is between 100 and 250 ms, 80 are too few and 96 are enough.
+
+## 2026-12-30 — Task 6-3a: attempts to book by result
+
+1. Boris opens `GET /bookings`, the request goes through `countedStorage`. Does `booking_attempts_total` change, and why? (where to look: `internal/httpapi/metrics.go:60-71`)
+   - [owner] No, we do not watch the viewing of bookings here.
+   - [agent] Right: only `CreateBooking` is written anew, the other methods go straight to the database.
+2. `taken` has grown sharply, the rest is as usual. Is the service broken? And if it is `no_price`? (where to look: `internal/httpapi/metrics.go:77-80`)
+   - [owner] The courts are taken; `no_price` is our problem with the prices, they have to be set.
+   - [agent] Right.
+3. "How many messages wait to be sent now" and "how many bookings were created since the start": which one is a counter, which one a gauge? (where to look: the brief of 6-3)
+   - [owner] Created is a counter, waiting is a gauge.
+   - [agent] Right: the first only grows, the second goes up and down.
