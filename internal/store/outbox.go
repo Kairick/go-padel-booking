@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -20,6 +21,46 @@ func addFreedCourts(ctx context.Context, tx pgx.Tx, bookingIDs ...int64) error {
 		 WHERE booking_id = ANY($1) ORDER BY booking_id, court_id`, bookingIDs)
 	if err != nil {
 		return fmt.Errorf("add freed courts of bookings %v: %w", bookingIDs, err)
+	}
+	return nil
+}
+
+// FreedCourt is a message of the outbox: the court became free for [Start, End).
+type FreedCourt struct {
+	ID         int64
+	ClubID     int64
+	CourtID    int64
+	Start, End time.Time
+}
+
+// OutboxToSend returns up to limit messages that are not sent yet, the oldest first.
+func (s *Store) OutboxToSend(ctx context.Context, limit int) ([]FreedCourt, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, club_id, court_id, starts_at, ends_at FROM outbox
+		 WHERE sent_at IS NULL ORDER BY id LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("outbox to send: %w", err)
+	}
+	defer rows.Close()
+
+	var list []FreedCourt
+	for rows.Next() {
+		var f FreedCourt
+		if err := rows.Scan(&f.ID, &f.ClubID, &f.CourtID, &f.Start, &f.End); err != nil {
+			return nil, fmt.Errorf("outbox to send: %w", err)
+		}
+		list = append(list, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("outbox to send: %w", err)
+	}
+	return list, nil
+}
+
+// MarkSent remembers that the queue has the message.
+func (s *Store) MarkSent(ctx context.Context, id int64, now time.Time) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE outbox SET sent_at = $2 WHERE id = $1`, id, now); err != nil {
+		return fmt.Errorf("mark message %d sent: %w", id, err)
 	}
 	return nil
 }

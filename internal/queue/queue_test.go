@@ -1,0 +1,70 @@
+package queue
+
+import (
+	"context"
+	"crypto/md5"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/Kairick/go-padel-booking/internal/store"
+)
+
+// setAWS points the library at a fake AWS, by the same variables as in compose.yaml.
+func setAWS(t *testing.T, url string) {
+	t.Helper()
+	for k, v := range map[string]string{
+		"AWS_ENDPOINT_URL": url, "AWS_REGION": "us-east-1", "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test",
+		"AWS_CONFIG_FILE": "/dev/null", "AWS_SHARED_CREDENTIALS_FILE": "/dev/null", "AWS_MAX_ATTEMPTS": "1",
+		"AWS_PROFILE": "", "AWS_CA_BUNDLE": "",
+	} {
+		t.Setenv(k, v)
+	}
+}
+
+func TestSend(t *testing.T) {
+	const queueURL = "https://sqs.example/1/freed-courts"
+	var target string
+	var got struct{ QueueUrl, MessageBody string }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		target = r.Header.Get("X-Amz-Target")
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Error(err)
+		}
+		sum := md5.Sum([]byte(got.MessageBody)) // the library checks it
+		w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+		_ = json.NewEncoder(w).Encode(map[string]string{"MessageId": "m1", "MD5OfMessageBody": hex.EncodeToString(sum[:])})
+	}))
+	defer srv.Close()
+	setAWS(t, srv.URL)
+	q, err := New(context.Background(), queueURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 12, 31, 19, 0, 0, 0, time.FixedZone("Batumi", 4*3600))
+	if err := q.Send(context.Background(), store.FreedCourt{ID: 7, ClubID: 2, CourtID: 3, Start: start, End: start.Add(2 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"id":7,"club_id":2,"court_id":3,"start":"2026-12-31T15:00:00Z","end":"2026-12-31T17:00:00Z"}`
+	if target != "AmazonSQS.SendMessage" || got.QueueUrl != queueURL || got.MessageBody != want {
+		t.Errorf("got %s to %s: %s, want %s", target, got.QueueUrl, got.MessageBody, want)
+	}
+}
+
+func TestSendFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	setAWS(t, srv.URL)
+	q, err := New(context.Background(), "https://sqs.example/1/freed-courts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Send(context.Background(), store.FreedCourt{ID: 7}); err == nil {
+		t.Error("no error, though SQS has not stored the message")
+	}
+}

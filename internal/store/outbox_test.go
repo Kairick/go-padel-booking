@@ -143,3 +143,35 @@ func TestParallelOutbox(t *testing.T) {
 		}
 	}
 }
+
+func TestOutboxToSend(t *testing.T) {
+	ctx := context.Background()
+	if _, err := testStore.pool.Exec(ctx, `DELETE FROM outbox`); err != nil { // left by other tests
+		t.Fatal(err)
+	}
+	user, club := insertUser(t, "Anna"), insertClub(t, "Send", "Asia/Tbilisi", "08:00", "22:00")
+	one, two, three := insertCourt(t, club, "Court 1"), insertCourt(t, club, "Court 2"), insertCourt(t, club, "Court 3")
+	if _, err := testStore.CancelBooking(ctx, user, hold(t, user, club, 10, 12, at(9, 0), one, two, three), at(9, 0)); err != nil {
+		t.Fatal(err)
+	}
+	list, err := testStore.OutboxToSend(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].CourtID != one || list[1].CourtID != two {
+		t.Fatalf("got %+v, want courts %d and %d", list, one, two)
+	}
+	if f := list[0]; f.ClubID != club || !f.Start.Equal(at(10, 0)) || !f.End.Equal(at(12, 0)) {
+		t.Errorf("got %+v", f)
+	}
+	if err := testStore.MarkSent(ctx, list[0].ID, at(9, 5)); err != nil {
+		t.Fatal(err)
+	}
+	if list, err = testStore.OutboxToSend(ctx, 10); err != nil || len(list) != 2 || list[0].CourtID != two || list[1].CourtID != three {
+		t.Errorf("after the first is sent: %+v, %v", list, err)
+	}
+	var sent time.Time // the row is kept, owner's decision
+	if err := testStore.pool.QueryRow(ctx, `SELECT sent_at FROM outbox WHERE court_id = $1`, one).Scan(&sent); err != nil || !sent.Equal(at(9, 5)) {
+		t.Errorf("sent at %v, %v", sent, err)
+	}
+}

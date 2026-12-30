@@ -23,6 +23,9 @@ type fakeHolds struct {
 	refunded []int64
 	markErr  error // what MarkRefunded returns
 
+	outbox []store.FreedCourt // what OutboxToSend returns
+	sent   []int64
+
 	passes []func() (int64, error) // what each call does, in turn
 	calls  int
 	t      *testing.T
@@ -62,7 +65,7 @@ func TestRun(t *testing.T) {
 	for range db.passes {
 		ticks <- time.Time{}
 	}
-	Run(ctx, ticks, slog.New(slog.NewTextHandler(&logs, nil)), db, nil, func() time.Time { return clock })
+	Run(ctx, ticks, slog.New(slog.NewTextHandler(&logs, nil)), db, nil, nil, func() time.Time { return clock })
 
 	if db.calls != len(db.passes) {
 		t.Errorf("%d passes, want %d", db.calls, len(db.passes))
@@ -88,7 +91,7 @@ func TestRunStopsBeforeTick(t *testing.T) {
 	for range 50 {
 		ticks := make(chan time.Time, 1)
 		ticks <- time.Time{}
-		Run(ctx, ticks, slog.New(slog.DiscardHandler), db, nil, func() time.Time { return clock })
+		Run(ctx, ticks, slog.New(slog.DiscardHandler), db, nil, nil, func() time.Time { return clock })
 		if db.calls != 0 {
 			t.Fatal("a pass began after the stop")
 		}
@@ -102,7 +105,10 @@ func (f *fakeHolds) PagesToClose(_ context.Context, heldAfter time.Time, limit i
 	return f.lost, nil
 }
 
-func (f *fakeHolds) MarkPageClosed(_ context.Context, bookingID int64, now time.Time) error {
+func (f *fakeHolds) MarkPageClosed(ctx context.Context, bookingID int64, now time.Time) error {
+	if ctx.Err() != nil { // no time left, as the database would say
+		return ctx.Err()
+	}
 	if !now.Equal(clock) {
 		f.t.Errorf("marked at %v, want %v", now, clock)
 	}
@@ -164,7 +170,7 @@ func TestClosePages(t *testing.T) {
 	pages := &fakePages{t: t, errs: map[string]error{"cs_down": errors.New("stripe is down"), "cs_paid": payment.ErrPaid,
 		"cs_late": payment.ErrPaid, "cs_unsure": payment.ErrPaid}}
 	var logs bytes.Buffer
-	pass(slog.New(slog.NewTextHandler(&logs, nil)), db, pages, clock)
+	pass(slog.New(slog.NewTextHandler(&logs, nil)), db, pages, nil, clock)
 
 	if want := []string{"cs_down", "cs_paid", "cs_open", "cs_late", "cs_unsure"}; !slices.Equal(pages.closed, want) {
 		t.Errorf("closed %q, want %q", pages.closed, want)
@@ -191,12 +197,78 @@ func TestRefund(t *testing.T) {
 			refunds: []store.LostPage{{BookingID: 1, PageID: "cs_down"}, {BookingID: 2, PageID: "cs_ok"}}, markErr: markErr}
 		pages := &fakePages{t: t, errs: map[string]error{"cs_down": errors.New("stripe is down")}}
 		var logs bytes.Buffer
-		pass(slog.New(slog.NewTextHandler(&logs, nil)), db, pages, clock)
+		pass(slog.New(slog.NewTextHandler(&logs, nil)), db, pages, nil, clock)
 		if !slices.Equal(db.refunded, []int64{2}) {
 			t.Errorf("marked %v, want 2", db.refunded)
 		}
 		if !strings.Contains(logs.String(), "stripe is down") || strings.Contains(logs.String(), "worker: refunded") != (markErr == nil) {
 			t.Errorf("mark error %v, log:\n%s", markErr, logs.String())
 		}
+	}
+}
+
+func (f *fakeHolds) OutboxToSend(_ context.Context, limit int) ([]store.FreedCourt, error) {
+	if limit != messagesPerPass {
+		f.t.Errorf("asked for %d messages, want %d", limit, messagesPerPass)
+	}
+	return f.outbox, nil
+}
+
+func (f *fakeHolds) MarkSent(_ context.Context, id int64, now time.Time) error {
+	if !now.Equal(clock) {
+		f.t.Errorf("sent at %v, want %v", now, clock)
+	}
+	f.sent = append(f.sent, id)
+	return nil
+}
+
+// fakeQueue fails on the message failOn, or hangs on it until the deadline.
+type fakeQueue struct {
+	failOn int64
+	hang   bool
+	got    []int64
+}
+
+func (q *fakeQueue) Send(ctx context.Context, f store.FreedCourt) error {
+	q.got = append(q.got, f.ID)
+	if f.ID != q.failOn {
+		return nil
+	}
+	if q.hang {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return errors.New("queue is down")
+}
+
+// Only what the queue has taken is marked; after a failure the rest waits for the next
+// pass. A queue that hangs leaves time for Stripe.
+func TestSendFreed(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		queue     *fakeQueue
+		got, sent []int64
+		log       string
+	}{
+		{"all sent", &fakeQueue{}, []int64{1, 2, 3}, []int64{1, 2, 3}, "count=3"},
+		{"the second fails", &fakeQueue{failOn: 2}, []int64{1, 2}, []int64{1}, "queue is down"},
+		{"the queue hangs", &fakeQueue{failOn: 1, hang: true}, []int64{1}, nil, "deadline exceeded"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := &fakeHolds{t: t, outbox: []store.FreedCourt{{ID: 1}, {ID: 2}, {ID: 3}},
+				passes: []func() (int64, error){func() (int64, error) { return 0, nil }},
+				lost:   []store.LostPage{{BookingID: 5, PageID: "cs_5"}}}
+			var logs bytes.Buffer
+			pass(slog.New(slog.NewTextHandler(&logs, nil)), db, &fakePages{t: t}, tt.queue, clock)
+			if !slices.Equal(tt.queue.got, tt.got) || !slices.Equal(db.sent, tt.sent) {
+				t.Errorf("queue got %v, marked %v, want %v and %v", tt.queue.got, db.sent, tt.got, tt.sent)
+			}
+			if !strings.Contains(logs.String(), tt.log) {
+				t.Errorf("no %q in the log: %s", tt.log, logs.String())
+			}
+			if !slices.Equal(db.marked, []int64{5}) {
+				t.Errorf("pages closed after the queue: %v, want booking 5", db.marked)
+			}
+		})
 	}
 }
