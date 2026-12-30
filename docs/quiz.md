@@ -848,3 +848,15 @@ Questions of the owner: does `newRegistry` have to return a pointer (it does, `N
 3. A new method of the store gets `context.Background()` instead of the `ctx` of the request. Is the query made, is it in the trace, and why? (where to look: the comment of `openPool` in `cmd/api/main.go`)
    - [owner] It is made, but without a trace.
    - [agent] Right. Why: the number of the trace is in `ctx`, and an empty one has none. The deadline of the request is lost too.
+
+## 2026-12-30 — Task 6-5: the trace through outbox and SQS
+
+1. Boris gets his answer in 5 ms, the worker sends the message 1.5 seconds later. Why can it not take the `ctx` of his request, where does it get the number of the trace? (where to look: `internal/store/outbox.go:12-24`, `internal/worker/courts.go:82`)
+   - [owner] It has no such context, so it takes the id from `traceparent`.
+   - [agent] Right: the column of `outbox`. The `ctx` of the request was gone with the answer.
+2. The number in the row of `outbox` is broken: `nonsense`. Does Anna get the court, what happens to the trace? (where to look: `internal/tracectx/tracectx.go:20-24`, `TestTraceBeginsInWorker`)
+   - [owner] The context comes back as it is; the court is not affected, the trace may be broken.
+   - [agent] Right. More exactly: the trace of Boris ends at `outbox`, and a new one begins with the sending.
+3. The whole way in the trace, from the cancel of Boris to the court for Anna, and why is there a pause of more than a second? (where to look: the trace in the journal, issue #112)
+   - [owner] The request of Boris, the row in the outbox with the trace in it, then the worker takes the task, finds the right trace and writes all the other steps there.
+   - [agent] Right, better than in 5-3c. Not said: SQS is in the middle, the worker first sends the message there, then reads it and walks the waiting list. The pause: the worker makes a pass every 2 seconds.

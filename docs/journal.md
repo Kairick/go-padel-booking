@@ -1064,3 +1064,4 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Tempo leaves the last 30 seconds out of the list of requests; locally it is 1 second now, so a new request is in the list in about 15 seconds.
 - [agent] Checks: 15 mutations, each fails a test, one more does not compile; the migration up, down, up; `make vet test lint` green. The compose service: Anna waits, Boris cancels → one trace: his request 5 ms, 1.6 seconds of waiting for the worker, the message sent, a hold for Anna. She does not pay → a trace that begins with the sending. The page was looked at in a browser.
 - [agent] The migration goes first, then the new service: the old one does not mind the column, the new one needs it.
+- [agent] Codex review of PR #113: nothing found.
