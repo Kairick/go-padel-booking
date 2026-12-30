@@ -683,3 +683,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. The court became free after we wrote down the debt to Anna. Why can she not get the court too? (where to look: `internal/store/bookings.go:539-544`)
    - [owner] Did not understand the question: what "wrote down the debt" means and which court; do we lend money?
    - [agent] The word was bad: the debt is ours, we owe Anna her money (`refund_needed_at` is filled). The answer: the worker may have returned the money already, and with the court she would play for free. For later review, without the word "debt".
+
+## 2026-12-30 — Task 5-1a: waiting list, database and store
+
+1. Anna is in the list for 19:00, then Boris. Anna sends the same request again by accident. Who is the first now? (where to look: `internal/store/waiting.go:43`, `migrations/000012_create_waiting_list.up.sql:18`)
+   - [owner] Did not answer it, asked to explain the query first, and then why `DO UPDATE` and not `DO NOTHING`: is it because of the `id`?
+   - [agent] Yes, because of the `id`: with `DO NOTHING` a repeat returns no row. The answer (Anna, her row and `id` stay) was given in the explanation, so it does not count. For later review.
+2. One court. Boris holds it for 19:00, has not paid, his 15 minutes are over, the status is still `held`. Anna asks for a place at 19:00. What is the answer? (where to look: `internal/store/waiting.go:58`)
+   - [owner] The slot is free, `free` is true; because of the line `bc.status IN ('held', 'confirmed')`.
+   - [agent] Right about the result: Anna is refused with `ErrCourtFree`. Wrong line: by the status alone the court would be taken, `held` is in that list. The next line decides, `b.held_until > $4`: the hold is over. For later review.
+3. Court 1 is taken 14:00-15:00, court 2 15:00-16:00. Anna wants 14:00-16:00. A place in the list or a refusal? (where to look: `internal/store/waiting.go:54`)
+   - [owner] She can play an hour on one court and move to the other: for the business it works, she should be able to book it. But the courts are free anyway, why does she not book them this way?
+   - [agent] A good point, and she can: two bookings of one hour each. The answer to the question itself: a place in the list, because neither court is free for both hours.
