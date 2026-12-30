@@ -78,6 +78,8 @@ Local (Makefile):
 - `make up` — `docker compose up --build -d`: `api` (image from `Dockerfile`) + `db` (PostgreSQL 19,
   user/password/db `padel`, local only), both bound to `127.0.0.1` (8080 and 9091 for metrics, 5432), and `aws-emulator` (SQS, in memory) + `queue`
   (creates the queue `freed-courts` and exits). `api` lives in the network of the emulator: restarted the emulator → run `make up` again.
+  Also `prometheus` (http://localhost:9090) and `grafana` (http://localhost:3000, dashboard `Padel: HTTP requests`; to edit: admin/admin, then export the JSON
+  into `deploy/grafana/dashboards/`).
   Look into the queue: `docker compose run --rm queue sqs receive-message --queue-url https://localhost:9297/000000000000/freed-courts`. Logs: `docker compose logs api`;
   psql: `docker compose exec db psql -U padel -d padel`
 - `make down` — `docker compose down`; DB data stays in the `db-data` volume (`docker compose down -v` deletes it)
@@ -150,7 +152,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
 - Queries: plain SQL through pgx, `Scan` by hand, package `internal/store` (journal 2026-12-17, 1-4)
 - DB tests: testcontainers-go, one PostgreSQL container per test package (`TestMain`) (journal 2026-12-17, 1-4)
 - Metrics: `prometheus/client_golang`, on a separate port, owner's decisions; labels only with few values, never a path or anything the client
-  invents (`httpapi.MeasureRequests`; journal 2026-12-30, 6-1)
+  invents (`httpapi.MeasureRequests`; journal 2026-12-30, 6-1). Prometheus and Grafana start with `make up`, dashboards are files in `deploy/grafana`,
+  owner's decisions (6-2)
 - IaC: Terraform 1.17.3 (hashicorp tap)
 - AWS: CLI 2.43.7; local AWS Emulator built from `deploy/aws-emulator/Dockerfile`, HTTPS :9297,
   in-memory. Load `deploy/aws-emulator/env.fish` only in a separate shell, never the main one.

@@ -1,0 +1,7 @@
+# Read by Grafana at start: take every dashboard (*.json) from this folder.
+# A change made in the browser is not saved: export the JSON and put it into the file.
+apiVersion: 1
+providers:
+  - name: files
+    options:
+      path: /etc/grafana/provisioning/dashboards
