@@ -941,3 +941,17 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Closing pages has its 3 seconds back: it no longer shares them with the queue.
 - [agent] Checks: `sendFreed`, `closePages`, `refund` are word for word the old ones; 9 mutations, each fails a test; `make vet test lint` green. The compose service with `api.stripe.com` pointed at an address that never answers: the Stripe worker is stuck and logs errors, freed courts are sent in about 2 seconds all the same.
 - [agent] Codex review of PR #95, two findings, both fixed. (1) Closing pages stays at 2 seconds, not 3: the refunds get at least 3. (2) No test checked that a stuck worker does not hold up the other one: `startWorkers` and its test are added.
+
+## 2026-12-30 — Task 5-3b brief: choosing the first
+
+- [agent] The list is walked from the beginning; who does not fit is passed over and stays; one freed court may serve several people. The hold and the removal from the list are one transaction.
+- [agent] Options, a person in the list has already booked a court for this time: A hold a court all the same; B remove them from the list without a hold. Recommended B.
+- [agent → owner] Accepted B: the reasoning is logical.
+
+## 2026-12-30 — Task 5-3b: hold a freed court for the first in the list (issue #96)
+
+- [agent] `GiveFreedCourts` reads the list and the taken courts, decides in Go, and writes the hold with the same code as `CreateBooking` (`insertHold`, taken out of it). The court with the smallest id is given. Those whose game has started get nothing.
+- [agent] Removed without a hold only if one booking covers the whole time they wait for: with 19-20 booked and 19-21 waited for, they stay.
+- [agent] The order of the locks: courts by id, then the club, as in a booking. In 5-1a only "lock the club" was written down; taken before the courts it would deadlock with bookings.
+- [agent] Checks: 17 mutations, each fails a test, one of them is the club before the courts; a property test (random bookings and lists: nobody who could play is missed, who came first is served first); everything in parallel: join, book, cancel, give; `make vet test lint` green. A booking with `curl` works as before, also repeated. Nothing calls the function yet: 5-3c.
+- [agent] Known: places whose time has passed stay in the table, nobody reads them.
