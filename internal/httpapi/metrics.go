@@ -1,11 +1,15 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/Kairick/go-padel-booking/internal/store"
 )
 
 // MeasureRequests wraps the router and measures every request for Prometheus; the
@@ -34,4 +38,51 @@ func MeasureRequests(reg prometheus.Registerer, next http.Handler) http.Handler 
 		}()
 		next.ServeHTTP(rec, r)
 	})
+}
+
+// CountBookings returns db with one difference: every CreateBooking is counted by its
+// result. A repeat that the handler answers by itself (BookingByKey) is not an attempt.
+func CountBookings(reg prometheus.Registerer, db Storage) Storage {
+	attempts := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "booking_attempts_total",
+		Help: "Attempts to book that reached the database, by result.",
+	}, []string{"result"})
+	reg.MustRegister(attempts)
+	for _, r := range bookingResults {
+		attempts.WithLabelValues(r) // the series is there from the start, with 0
+	}
+	return &countedStorage{Storage: db, attempts: attempts}
+}
+
+// bookingResults are all the values that bookingResult returns.
+var bookingResults = []string{"created", "taken", "no_price", "repeat", "refused", "error"}
+
+// countedStorage has all the methods of the Storage inside it (embedding); the one
+// written below replaces the original (↔ a subclass that overrides one method).
+type countedStorage struct {
+	Storage
+	attempts *prometheus.CounterVec
+}
+
+func (c *countedStorage) CreateBooking(ctx context.Context, b store.NewBooking, now time.Time) (store.Booking, error) {
+	booked, err := c.Storage.CreateBooking(ctx, b, now)
+	c.attempts.WithLabelValues(bookingResult(err)).Inc()
+	return booked, err
+}
+
+func bookingResult(err error) string {
+	switch {
+	case err == nil:
+		return "created"
+	case errors.Is(err, store.ErrTimeTaken):
+		return "taken"
+	case errors.Is(err, store.ErrNoPrice):
+		return "no_price" // the club is not set up: our mistake, not the client's
+	case errors.Is(err, store.ErrKeyUsed):
+		return "repeat" // the same request came twice at once
+	case errors.Is(err, store.ErrUnknownUser), errors.Is(err, store.ErrNotFound):
+		return "refused" // no such user or court
+	default:
+		return "error"
+	}
 }
