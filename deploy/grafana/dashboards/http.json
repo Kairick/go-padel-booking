@@ -64,7 +64,7 @@
     {
       "id": 2,
       "title": "Requests per second",
-      "description": "By route, average of the last minute",
+      "description": "By route, average",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -91,7 +91,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (route) (rate(http_request_duration_seconds_count[1m]))",
+          "expr": "sum by (route) (rate(http_request_duration_seconds_count[$__rate_interval]))",
           "legendFormat": "{{route}}"
         }
       ]
@@ -99,7 +99,7 @@
     {
       "id": 3,
       "title": "Share of errors",
-      "description": "Answers 5xx among all answers of the last minute",
+      "description": "Answers 5xx among all answers",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -127,7 +127,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum(rate(http_request_duration_seconds_count{status=~\"5..\"}[1m])) or vector(0)) / sum(rate(http_request_duration_seconds_count[1m]))",
+          "expr": "(sum(rate(http_request_duration_seconds_count{status=~\"5..\"}[$__rate_interval])) or vector(0)) / sum(rate(http_request_duration_seconds_count[$__rate_interval]))",
           "legendFormat": "errors"
         }
       ]
@@ -162,7 +162,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (route, le) (rate(http_request_duration_seconds_bucket[1m])))",
+          "expr": "histogram_quantile(0.95, sum by (route, le) (rate(http_request_duration_seconds_bucket[$__rate_interval])))",
           "legendFormat": "{{route}}"
         }
       ]
