@@ -153,7 +153,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
 - DB tests: testcontainers-go, one PostgreSQL container per test package (`TestMain`) (journal 2026-12-17, 1-4)
 - Metrics: `prometheus/client_golang`, on a separate port, owner's decisions; labels only with few values, never a path or anything the client
   invents (`httpapi.MeasureRequests`, `httpapi.CountBookings`; journal 2026-12-30, 6-1, 6-3). Workers: the time of the last pass without errors
-  (`worker.Watch`), owner's decision; a pass returns false if anything failed (6-3b). Prometheus and Grafana start with `make up`, dashboards are files in `deploy/grafana`,
+  (`worker.Watch`), owner's decision; a pass returns false if anything failed (6-3b); messages that wait
+  are counted by the worker of the courts (`worker.CountBacklog`, 6-3c). Prometheus and Grafana start with `make up`, dashboards are files in `deploy/grafana`,
   owner's decisions (6-2)
 - IaC: Terraform 1.17.3 (hashicorp tap)
 - AWS: CLI 2.43.7; local AWS Emulator built from `deploy/aws-emulator/Dockerfile`, HTTPS :9297,

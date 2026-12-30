@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
 
 	"github.com/Kairick/go-padel-booking/internal/store"
 )
@@ -102,4 +104,26 @@ func (q *SQS) Delete(ctx context.Context, receipt string) error {
 		return fmt.Errorf("queue: delete: %w", err)
 	}
 	return nil
+}
+
+// Length returns how many messages are in the queue: those that can be read now and those
+// that were read and are hidden for 30 seconds. SQS says that the numbers are approximate.
+func (q *SQS) Length(ctx context.Context) (int64, error) {
+	names := []types.QueueAttributeName{
+		types.QueueAttributeNameApproximateNumberOfMessages,
+		types.QueueAttributeNameApproximateNumberOfMessagesNotVisible,
+	}
+	out, err := q.client.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{QueueUrl: aws.String(q.url), AttributeNames: names})
+	if err != nil {
+		return 0, fmt.Errorf("queue: length: %w", err)
+	}
+	var total int64
+	for _, name := range names {
+		n, err := strconv.ParseInt(out.Attributes[string(name)], 10, 64) // SQS sends them as strings
+		if err != nil {
+			return 0, fmt.Errorf("queue: length: %s: %w", name, err)
+		}
+		total += n
+	}
+	return total, nil
 }

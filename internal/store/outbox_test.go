@@ -170,6 +170,9 @@ func TestOutboxToSend(t *testing.T) {
 	if list, err = testStore.OutboxToSend(ctx, 10); err != nil || len(list) != 2 || list[0].CourtID != two || list[1].CourtID != three {
 		t.Errorf("after the first is sent: %+v, %v", list, err)
 	}
+	if n, err := testStore.CountUnsent(ctx); err != nil || n != 2 {
+		t.Errorf("%d unsent, %v, want 2", n, err)
+	}
 	var sent time.Time // the row is kept, owner's decision
 	if err := testStore.pool.QueryRow(ctx, `SELECT sent_at FROM outbox WHERE court_id = $1`, one).Scan(&sent); err != nil || !sent.Equal(at(9, 5)) {
 		t.Errorf("sent at %v, %v", sent, err)

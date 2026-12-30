@@ -100,7 +100,8 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	logger.Info("listening", "addr", ln.Addr().String(), "metrics", metricsLn.Addr().String())
 
 	last := worker.NewLastSuccess(reg)
-	courts := worker.Watch(last, "courts", time.Now(), worker.Courts(logger, st, freed))
+	courts := worker.CountBacklog(reg, logger, st, freed, worker.Courts(logger, st, freed))
+	courts = worker.Watch(last, "courts", time.Now(), courts) // outside: a failed count is seen too
 	jobs := []job{{time.NewTicker(worker.CourtsInterval).C, courts}}
 	if pay != nil {
 		stripe := worker.Watch(last, "stripe", time.Now(), worker.Stripe(logger, st, pay))

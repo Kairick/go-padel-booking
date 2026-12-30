@@ -64,3 +64,12 @@ func (s *Store) MarkSent(ctx context.Context, id int64, now time.Time) error {
 	}
 	return nil
 }
+
+// CountUnsent returns how many messages are not sent yet.
+func (s *Store) CountUnsent(ctx context.Context) (int64, error) {
+	var n int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE sent_at IS NULL`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count unsent: %w", err)
+	}
+	return n, nil
+}

@@ -1023,3 +1023,12 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] One refund that Stripe always refuses keeps the Stripe worker "broken": right, somebody waits for the money.
 - [agent] Checks: 21 mutations, two survived (the lists of pages and of refunds failed together in the test), the test is stronger now; `make vet test lint` green. The compose service: the database stopped → both lines grow; SQS frozen → only the courts grow, Stripe goes on; both are back → normal again by itself.
 - [agent] Codex review of PR #107: nothing found. The first runs hung: the model `gpt-6.2-sol` was at capacity, and Codex waits 5 minutes before each new try. [owner] Asked to stop all the processes of Codex and try again. That did not help; another model, `gpt-6.1-sol`, did.
+
+## 2026-12-30 — Task 6-3c: messages that wait (issue #108)
+
+- [agent] Two gauges: `outbox_unsent_messages` and `queue_messages`. `worker.CountBacklog` wraps the pass of the courts and counts after it, also after a failed one: that is when messages pile up. Without a queue there is no `queue_messages` at all, not a zero.
+- [agent] `queue_messages` is the sum of two numbers of SQS, the messages that can be read and the hidden ones: a message that cannot be handled is hidden for 30 seconds after every try, and the first number alone would nearly always be 0.
+- [agent] If the counting fails, the old number stays and the pass is a failed one, so the graph of the workers shows it.
+- [agent] The price: one more request to SQS every 2 seconds, about 1.3 million a month. At stage 8 the service also needs the right `sqs:GetQueueAttributes`.
+- [agent] Checks: 17 mutations, each fails a test; `make vet test lint` green. The compose service: SQS frozen, a booking cancelled → `outbox` 1; SQS is back → 0; a message that is not JSON → the queue stays at 1.
+- [agent] Codex review of PR #109: nothing found.

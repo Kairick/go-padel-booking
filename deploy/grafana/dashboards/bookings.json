@@ -80,6 +80,50 @@
           "legendFormat": "{{worker}}"
         }
       ]
+    },
+    {
+      "id": 3,
+      "title": "Messages that wait",
+      "description": "Normal: close to 0. outbox grows: they cannot be sent to SQS. queue stays above 0: a message cannot be handled, it is tried again every 30 seconds",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "outbox_unsent_messages",
+          "legendFormat": "outbox"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "queue_messages",
+          "legendFormat": "queue"
+        }
+      ]
     }
   ]
 }
