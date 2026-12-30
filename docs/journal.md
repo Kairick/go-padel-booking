@@ -940,3 +940,4 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] `worker.Run` runs any pass; `Courts` (every 2 seconds) and `Stripe` (every 10) are two passes, each in its own goroutine with its own 5 seconds. Stripe is not started without a key. A stop waits for both.
 - [agent] Closing pages has its 3 seconds back: it no longer shares them with the queue.
 - [agent] Checks: `sendFreed`, `closePages`, `refund` are word for word the old ones; 9 mutations, each fails a test; `make vet test lint` green. The compose service with `api.stripe.com` pointed at an address that never answers: the Stripe worker is stuck and logs errors, freed courts are sent in about 2 seconds all the same.
+- [agent] Codex review of PR #95, two findings, both fixed. (1) Closing pages stays at 2 seconds, not 3: the refunds get at least 3. (2) No test checked that a stuck worker does not hold up the other one: `startWorkers` and its test are added.

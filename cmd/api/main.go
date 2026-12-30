@@ -90,21 +90,33 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 	logger.Info("listening", "addr", ln.Addr().String())
 
-	// The workers run beside the server, each in its own goroutine (↔ asyncio.create_task).
-	var workers sync.WaitGroup // counts those still running
-	workers.Go(func() {
-		worker.Run(ctx, time.NewTicker(worker.CourtsInterval).C, logger, worker.Courts(logger, st, freed), time.Now)
-	})
+	jobs := []job{{time.NewTicker(worker.CourtsInterval).C, worker.Courts(logger, st, freed)}}
 	if pay != nil {
-		workers.Go(func() {
-			worker.Run(ctx, time.NewTicker(worker.StripeInterval).C, logger, worker.Stripe(logger, st, pay), time.Now)
-		})
+		jobs = append(jobs, job{time.NewTicker(worker.StripeInterval).C, worker.Stripe(logger, st, pay)})
 	}
+	workers := startWorkers(ctx, logger, jobs)
 
 	err = serve(ctx, srv, ln, logger, stopTimeout)
 	stop()         // if the server failed by itself, the workers do not know yet
 	workers.Wait() // their last passes are at most 5 seconds and run while serve waits
 	return err     // then the deferred closePool: nobody needs the database any more
+}
+
+// job is what one worker does and when.
+type job struct {
+	ticks <-chan time.Time
+	pass  worker.Pass
+}
+
+// startWorkers runs every job beside the server, each in its own goroutine
+// (↔ asyncio.create_task): one that is stuck does not hold up the others. Wait on the
+// result returns when all of them have stopped.
+func startWorkers(ctx context.Context, logger *slog.Logger, jobs []job) *sync.WaitGroup {
+	var workers sync.WaitGroup // counts those still running
+	for _, j := range jobs {
+		workers.Go(func() { worker.Run(ctx, j.ticks, logger, j.pass, time.Now) })
+	}
+	return &workers
 }
 
 // serve answers requests until ctx is cancelled, then takes no new ones and waits up

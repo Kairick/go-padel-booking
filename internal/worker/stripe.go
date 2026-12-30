@@ -15,7 +15,7 @@ const StripeInterval = 10 * time.Second
 
 // closeTimeout is the part of passTimeout for closing pages. The rest is left for the
 // refunds: if Stripe hangs on the pages, the customers still get their money.
-const closeTimeout = 3 * time.Second
+const closeTimeout = 2 * time.Second
 
 // pagesPerPass is how many payment pages one pass closes at most: a call to Stripe takes
 // about 0.3 seconds. The rest wait for the next pass.
