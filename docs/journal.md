@@ -1031,3 +1031,4 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] If the counting fails, the old number stays and the pass is a failed one, so the graph of the workers shows it.
 - [agent] The price: one more request to SQS every 2 seconds, about 1.3 million a month. At stage 8 the service also needs the right `sqs:GetQueueAttributes`.
 - [agent] Checks: 17 mutations, each fails a test; `make vet test lint` green. The compose service: SQS frozen, a booking cancelled → `outbox` 1; SQS is back → 0; a message that is not JSON → the queue stays at 1.
+- [agent] Codex review of PR #109: nothing found.

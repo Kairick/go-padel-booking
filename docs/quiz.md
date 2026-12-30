@@ -824,3 +824,15 @@ Questions of the owner: does `newRegistry` have to return a pointer (it does, `N
 4. Asked after the explanation: the database is stopped for 30 seconds, then started. What do both lines do?
    - [owner] They grow, then go down.
    - [agent] Right. Not slowly: one good pass, and the line is at a few seconds at once.
+
+## 2026-12-30 — Task 6-3c: messages that wait
+
+1. SQS does not answer for 10 minutes, 3 bookings of one court each are cancelled. What does the line `outbox` show, and what when SQS is back? (where to look: the checks of issue #108 in the journal)
+   - [owner] 3, and it goes down when the queue works again.
+   - [agent] Right.
+2. `outbox` is 0, `queue` has been 1 for an hour. Does sending work, where to look for the reason? (where to look: `internal/worker/courts.go:93-123`)
+   - [owner] A broken message hangs in the queue.
+   - [agent] Right. Not said: sending works, `outbox` is empty; which message it is, the log says every 30 seconds.
+3. The database is stopped, the worker cannot count the rows of `outbox`. The line was at 2. What does it show now, and which other graph says that the number cannot be trusted? (where to look: `internal/worker/backlog.go:42-47`)
+   - [owner] 0; the previous graph shows how long the database has been down.
+   - [agent] The graph is right: the line of the courts grows. But the number is 2, the old one: after an error `Set` is not called. A 0 would be worse, it looks as if all is well. For later review.
