@@ -93,6 +93,7 @@ func TestJoinWaitingListRefused(t *testing.T) {
 		{"no price", path, goodWaiting, "1", fakeCatalog{club: noPrice}, 409, "no price", 0},
 		{"a court is free", path, goodWaiting, "1", fakeCatalog{waitErr: store.ErrCourtFree}, 409, "a court is free", 1},
 		{"unknown user", path, goodWaiting, "1", fakeCatalog{waitErr: store.ErrUnknownUser}, 401, "unknown user", 1},
+		{"the club is deleted meanwhile", path, goodWaiting, "1", fakeCatalog{waitErr: store.ErrNotFound}, 404, "club not found", 1},
 		{"club fails", path, goodWaiting, "1", fakeCatalog{clubErr: secret}, 500, "internal error", 0},
 		{"bad schedule", path, goodWaiting, "1", fakeCatalog{club: badHours}, 500, "internal error", 0},
 		{"list fails", path, goodWaiting, "1", fakeCatalog{waitErr: secret}, 500, "internal error", 1},

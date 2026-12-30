@@ -91,6 +91,8 @@ func joinWaitingList(logger *slog.Logger, db WaitingList, now func() time.Time) 
 			writeError(w, logger, http.StatusConflict, "a court is free at this time: book it")
 		case errors.Is(err, store.ErrUnknownUser):
 			writeError(w, logger, http.StatusUnauthorized, "unknown user")
+		case errors.Is(err, store.ErrNotFound): // deleted after GetClub
+			writeError(w, logger, http.StatusNotFound, "club not found")
 		default:
 			internalError(w, logger, "join waiting list", err)
 		}

@@ -890,3 +890,4 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] A club without a price → 409: it cannot be booked, there is nothing to wait for.
 - [agent] Known: a repeat sent in the last hour gets 400, the place stays in the list.
 - [agent] Checks: 16 mutations, each fails a test; `make vet test lint` green. `curl` on the compose service: all courts free → 409; Boris takes all three → Anna 201, again → the same id, Boris 201; one hour of the two → 201; 4 hours, less than an hour before → 400; unknown user 401, unknown club 404; Boris cancels → Anna gets 409, the places stay: nobody serves the list until 5-3.
+- [agent] Codex review of PR #89, two findings. Fixed: the club is deleted between the look-up and the insert → 404, not 500. Not fixed: a club without courts gives a place in a list that never moves; known since 5-1a, clubs are set up by us.
