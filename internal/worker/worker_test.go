@@ -53,8 +53,8 @@ func (f *fakeHolds) ExpireOverdueHolds(ctx context.Context, now time.Time) (int6
 func TestRun(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	// Payments are off (pages is nil below): this page is left alone.
-	db := &fakeHolds{t: t, lost: []store.LostPage{{BookingID: 1, PageID: "cs_1"}}, passes: []func() (int64, error){
+	// There is no queue: this message is left alone.
+	db := &fakeHolds{t: t, outbox: []store.FreedCourt{{ID: 1}}, passes: []func() (int64, error){
 		func() (int64, error) { return 0, errors.New("database is down") },
 		func() (int64, error) { panic("a bug") },
 		func() (int64, error) { return 0, nil },
@@ -65,7 +65,8 @@ func TestRun(t *testing.T) {
 	for range db.passes {
 		ticks <- time.Time{}
 	}
-	Run(ctx, ticks, slog.New(slog.NewTextHandler(&logs, nil)), db, nil, nil, func() time.Time { return clock })
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	Run(ctx, ticks, logger, Courts(logger, db, nil), func() time.Time { return clock })
 
 	if db.calls != len(db.passes) {
 		t.Errorf("%d passes, want %d", db.calls, len(db.passes))
@@ -91,7 +92,8 @@ func TestRunStopsBeforeTick(t *testing.T) {
 	for range 50 {
 		ticks := make(chan time.Time, 1)
 		ticks <- time.Time{}
-		Run(ctx, ticks, slog.New(slog.DiscardHandler), db, nil, nil, func() time.Time { return clock })
+		logger := slog.New(slog.DiscardHandler)
+		Run(ctx, ticks, logger, Courts(logger, db, nil), func() time.Time { return clock })
 		if db.calls != 0 {
 			t.Fatal("a pass began after the stop")
 		}
@@ -163,14 +165,15 @@ func (f *fakePages) ClosePage(ctx context.Context, id string) error {
 // paid one goes to ConfirmBooking, which marks it itself, unless the database has
 // failed: then it is tried again.
 func TestClosePages(t *testing.T) {
-	db := &fakeHolds{t: t, passes: []func() (int64, error){func() (int64, error) { return 0, nil }},
+	db := &fakeHolds{t: t,
 		lost: []store.LostPage{{BookingID: 1, PageID: "cs_down"}, {BookingID: 2, PageID: "cs_paid"}, {BookingID: 3, PageID: "cs_open"},
 			{BookingID: 4, PageID: "cs_late"}, {BookingID: 5, PageID: "cs_unsure"}},
 		confirm: map[string]error{"cs_paid": store.ErrLost, "cs_unsure": errors.New("database is down")}}
 	pages := &fakePages{t: t, errs: map[string]error{"cs_down": errors.New("stripe is down"), "cs_paid": payment.ErrPaid,
 		"cs_late": payment.ErrPaid, "cs_unsure": payment.ErrPaid}}
 	var logs bytes.Buffer
-	pass(slog.New(slog.NewTextHandler(&logs, nil)), db, pages, nil, clock)
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	runPass(logger, Stripe(logger, db, pages), clock)
 
 	if want := []string{"cs_down", "cs_paid", "cs_open", "cs_late", "cs_unsure"}; !slices.Equal(pages.closed, want) {
 		t.Errorf("closed %q, want %q", pages.closed, want)
@@ -193,11 +196,12 @@ func TestClosePages(t *testing.T) {
 // Marked as refunded only after Stripe has agreed; a failed refund does not stop the others.
 func TestRefund(t *testing.T) {
 	for _, markErr := range []error{nil, errors.New("database is down")} {
-		db := &fakeHolds{t: t, passes: []func() (int64, error){func() (int64, error) { return 0, nil }},
+		db := &fakeHolds{t: t,
 			refunds: []store.LostPage{{BookingID: 1, PageID: "cs_down"}, {BookingID: 2, PageID: "cs_ok"}}, markErr: markErr}
 		pages := &fakePages{t: t, errs: map[string]error{"cs_down": errors.New("stripe is down")}}
 		var logs bytes.Buffer
-		pass(slog.New(slog.NewTextHandler(&logs, nil)), db, pages, nil, clock)
+		logger := slog.New(slog.NewTextHandler(&logs, nil))
+		runPass(logger, Stripe(logger, db, pages), clock)
 		if !slices.Equal(db.refunded, []int64{2}) {
 			t.Errorf("marked %v, want 2", db.refunded)
 		}
@@ -235,6 +239,9 @@ type fakeQueue struct {
 }
 
 func (q *fakeQueue) Send(ctx context.Context, f store.FreedCourt) error {
+	if dl, ok := ctx.Deadline(); !ok || time.Until(dl) > sendTimeout {
+		return errors.New("no own time limit")
+	}
 	q.got = append(q.got, f.ID)
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -254,7 +261,7 @@ func (q *fakeQueue) Send(ctx context.Context, f store.FreedCourt) error {
 }
 
 // Only what the queue has taken is marked; after a failure the rest waits for the next
-// pass. A queue that hangs leaves time for Stripe.
+// pass. A queue that hangs does not take the whole pass.
 func TestSendFreed(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
@@ -269,18 +276,15 @@ func TestSendFreed(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			db := &fakeHolds{t: t, outbox: []store.FreedCourt{{ID: 1}, {ID: 2}, {ID: 3}},
-				passes: []func() (int64, error){func() (int64, error) { return 0, nil }},
-				lost:   []store.LostPage{{BookingID: 5, PageID: "cs_5"}}}
+				passes: []func() (int64, error){func() (int64, error) { return 0, nil }}}
 			var logs bytes.Buffer
-			pass(slog.New(slog.NewTextHandler(&logs, nil)), db, &fakePages{t: t}, tt.queue, clock)
+			logger := slog.New(slog.NewTextHandler(&logs, nil))
+			runPass(logger, Courts(logger, db, tt.queue), clock)
 			if !slices.Equal(tt.queue.got, tt.got) || !slices.Equal(db.sent, tt.sent) {
 				t.Errorf("queue got %v, marked %v, want %v and %v", tt.queue.got, db.sent, tt.got, tt.sent)
 			}
 			if !strings.Contains(logs.String(), tt.log) {
 				t.Errorf("no %q in the log: %s", tt.log, logs.String())
-			}
-			if !slices.Equal(db.marked, []int64{5}) {
-				t.Errorf("pages closed after the queue: %v, want booking 5", db.marked)
 			}
 		})
 	}

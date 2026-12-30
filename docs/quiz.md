@@ -733,3 +733,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. SQS is down for an hour. Boris cancels a booking. Does he get an error, what happens to the message? (where to look: `internal/store/outbox.go`, `addFreedCourts` and `OutboxToSend`)
    - [owner] The worker will try to send the message until it succeeds, the status will not change.
    - [agent] Right about the message: `sent_at` stays empty until it is sent. Not said: Boris gets no error, 200, and his booking becomes `cancelled` at once. The cancel writes only to the database and does not know about SQS.
+
+## 2026-12-30 — Task 5-3a: two workers
+
+1. Stripe hangs for 5 seconds, and Boris cancels a booking. When does the message go to SQS, and why is Stripe not in the way? (where to look: `cmd/api/main.go:114-119`)
+   - [owner] In 2 seconds, because another worker is responsible for it, not the Stripe one.
+   - [agent] Right: within 2 seconds, each worker has its own goroutine.
+2. The service is being stopped while the Stripe worker returns money to Anna. What does `workers.Wait()` do, what could happen without it? (where to look: `cmd/api/main.go:101`)
+   - [owner] We wait until the work is finished, otherwise there would be no mark of the refund in the database.
+   - [agent] Right. And even then Anna would not be paid twice: after the start the worker asks again, and Stripe recognises the idempotency key.
+3. The service is started without a Stripe key. How many workers run, do overdue holds expire? (where to look: `cmd/api/main.go:93-97`, `internal/worker/courts.go:37`)
+   - [owner] One, the holds work, they are in the other worker.
+   - [agent] Right.
