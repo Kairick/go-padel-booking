@@ -5,8 +5,13 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/Kairick/go-padel-booking/internal/queue"
 	"github.com/Kairick/go-padel-booking/internal/store"
+	"github.com/Kairick/go-padel-booking/internal/tracectx"
 )
 
 // CourtsInterval is the time between two passes of Courts. Owner's decision: a freed
@@ -41,8 +46,8 @@ type Queue interface {
 
 // Courts returns the pass that expires the overdue holds, tells the queue about freed
 // courts, and gives them to the waiting list. q is nil if there is no queue: then the
-// list is not served.
-func Courts(logger *slog.Logger, db CourtsDB, q Queue) Pass {
+// list is not served. Only the work on messages is traced, not the empty passes.
+func Courts(logger *slog.Logger, tr trace.Tracer, db CourtsDB, q Queue) Pass {
 	return func(ctx context.Context, now time.Time) bool {
 		n, err := db.ExpireOverdueHolds(ctx, now)
 		if err != nil {
@@ -55,15 +60,15 @@ func Courts(logger *slog.Logger, db CourtsDB, q Queue) Pass {
 		if q == nil {
 			return true
 		}
-		sent := sendFreed(ctx, logger, db, q, now) // also what has just expired
-		given := giveCourts(ctx, logger, db, q, now)
+		sent := sendFreed(ctx, logger, tr, db, q, now) // also what has just expired
+		given := giveCourts(ctx, logger, tr, db, q, now)
 		return sent && given
 	}
 }
 
 // sendFreed moves messages from the outbox to the queue. First the queue, then our mark:
 // if we stop in between, the message is sent twice, but never lost. false: see Pass.
-func sendFreed(ctx context.Context, logger *slog.Logger, db CourtsDB, q Queue, now time.Time) (ok bool) {
+func sendFreed(ctx context.Context, logger *slog.Logger, tr trace.Tracer, db CourtsDB, q Queue, now time.Time) (ok bool) {
 	list, err := db.OutboxToSend(ctx, messagesPerPass)
 	if err != nil {
 		logger.Error("worker: outbox", "err", err)
@@ -73,16 +78,20 @@ func sendFreed(ctx context.Context, logger *slog.Logger, db CourtsDB, q Queue, n
 	defer cancel()
 	sent := 0
 	for _, f := range list {
+		// A step of the trace of the request, or a new trace if there was no request.
+		stepCtx, step := tr.Start(tracectx.With(ctx, f.Trace), "send freed court", trace.WithSpanKind(trace.SpanKindProducer))
+		f.Trace = tracectx.String(stepCtx) // whoever reads the message goes on from here
 		err := q.Send(sendCtx, f)
 		if err == nil {
-			// ctx, not sendCtx: a message taken at the last moment must still be marked,
+			// Not sendCtx: a message taken at the last moment must still be marked,
 			// or a slow queue would get the same one on every pass.
-			err = db.MarkSent(ctx, f.ID, now)
+			err = db.MarkSent(stepCtx, f.ID, now)
 		}
 		if err != nil { // the queue is down for the others too: all wait for the next pass
 			logger.Error("worker: send a freed court", "message", f.ID, "err", err)
-			break
+			break // the step has no End, so it is not in the trace: there would be one every 2 seconds
 		}
+		step.End()
 		sent++
 	}
 	if sent > 0 {
@@ -95,7 +104,7 @@ func sendFreed(ctx context.Context, logger *slog.Logger, db CourtsDB, q Queue, n
 // list. First the court, then the message is deleted: if we stop in between, it comes
 // again and there is nobody left to serve. The other order could lose the court for good.
 // A message that has failed is not deleted: SQS shows it again in 30 seconds, for 4 days.
-func giveCourts(ctx context.Context, logger *slog.Logger, db CourtsDB, q Queue, now time.Time) (ok bool) {
+func giveCourts(ctx context.Context, logger *slog.Logger, tr trace.Tracer, db CourtsDB, q Queue, now time.Time) (ok bool) {
 	receiveCtx, cancel := context.WithTimeout(ctx, receiveTimeout)
 	defer cancel()
 	list, err := q.Receive(receiveCtx)
@@ -104,21 +113,32 @@ func giveCourts(ctx context.Context, logger *slog.Logger, db CourtsDB, q Queue, 
 	}
 	ok = err == nil
 	for _, m := range list {
-		given, err := db.GiveFreedCourts(ctx, m.Court.ClubID, now)
-		if err != nil {
+		if err := giveCourt(ctx, logger, tr, db, q, m, now); err != nil {
 			logger.Error("worker: give a freed court", "message", m.Court.ID, "err", err)
-			ok = false
-			continue
-		}
-		for _, g := range given {
-			// The notification, for now only here, owner's decision.
-			logger.Info("notify: a court is held for you, pay for it", "user", g.UserID, "booking", g.Booking.ID,
-				"courts", g.Booking.CourtIDs, "start", g.Booking.Start, "end", g.Booking.End, "pay_before", g.Booking.HeldUntil)
-		}
-		if err := q.Delete(ctx, m.Receipt); err != nil {
-			logger.Error("worker: delete a message", "message", m.Court.ID, "err", err)
 			ok = false
 		}
 	}
 	return ok
+}
+
+// giveCourt does the work of one message, as a step of the trace that came with it.
+func giveCourt(ctx context.Context, logger *slog.Logger, tr trace.Tracer, db CourtsDB, q Queue, m queue.Received, now time.Time) (err error) {
+	ctx, step := tr.Start(tracectx.With(ctx, m.Court.Trace), "give freed court", trace.WithSpanKind(trace.SpanKindConsumer))
+	defer func() {
+		if err != nil {
+			step.SetStatus(codes.Error, err.Error())
+		}
+		step.End()
+	}()
+	given, err := db.GiveFreedCourts(ctx, m.Court.ClubID, now)
+	if err != nil {
+		return err
+	}
+	step.SetAttributes(attribute.Int("given", len(given))) // 0: nobody waits for this time
+	for _, g := range given {
+		// The notification, for now only here, owner's decision.
+		logger.Info("notify: a court is held for you, pay for it", "user", g.UserID, "booking", g.Booking.ID,
+			"courts", g.Booking.CourtIDs, "start", g.Booking.Start, "end", g.Booking.End, "pay_before", g.Booking.HeldUntil)
+	}
+	return q.Delete(ctx, m.Receipt)
 }

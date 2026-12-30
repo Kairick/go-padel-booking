@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 	"uuid"
+
+	"github.com/Kairick/go-padel-booking/internal/tracectx"
 )
 
 // freed returns the messages of the club that are not sent yet, in the order of
@@ -151,7 +153,9 @@ func TestOutboxToSend(t *testing.T) {
 	}
 	user, club := insertUser(t, "Anna"), insertClub(t, "Send", "Asia/Tbilisi", "08:00", "22:00")
 	one, two, three := insertCourt(t, club, "Court 1"), insertCourt(t, club, "Court 2"), insertCourt(t, club, "Court 3")
-	if _, err := testStore.CancelBooking(ctx, user, hold(t, user, club, 10, 12, at(9, 0), one, two, three), at(9, 0)); err != nil {
+	const traced = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+	id := hold(t, user, club, 10, 12, at(9, 0), one, two, three)
+	if _, err := testStore.CancelBooking(tracectx.With(ctx, traced), user, id, at(9, 0)); err != nil {
 		t.Fatal(err)
 	}
 	list, err := testStore.OutboxToSend(ctx, 2)
@@ -161,7 +165,7 @@ func TestOutboxToSend(t *testing.T) {
 	if len(list) != 2 || list[0].CourtID != one || list[1].CourtID != two {
 		t.Fatalf("got %+v, want courts %d and %d", list, one, two)
 	}
-	if f := list[0]; f.ClubID != club || !f.Start.Equal(at(10, 0)) || !f.End.Equal(at(12, 0)) {
+	if f := list[0]; f.Trace != traced || f.ClubID != club || !f.Start.Equal(at(10, 0)) || !f.End.Equal(at(12, 0)) {
 		t.Errorf("got %+v", f)
 	}
 	if err := testStore.MarkSent(ctx, list[0].ID, at(9, 5)); err != nil {
@@ -176,5 +180,17 @@ func TestOutboxToSend(t *testing.T) {
 	var sent time.Time // the row is kept, owner's decision
 	if err := testStore.pool.QueryRow(ctx, `SELECT sent_at FROM outbox WHERE court_id = $1`, one).Scan(&sent); err != nil || !sent.Equal(at(9, 5)) {
 		t.Errorf("sent at %v, %v", sent, err)
+	}
+
+	// Without a trace, as in the worker: NULL in the table, an empty string here.
+	if _, err := testStore.CancelBooking(ctx, user, hold(t, user, club, 14, 15, at(9, 0), one), at(9, 0)); err != nil {
+		t.Fatal(err)
+	}
+	var null bool
+	if err := testStore.pool.QueryRow(ctx, `SELECT traceparent IS NULL FROM outbox ORDER BY id DESC LIMIT 1`).Scan(&null); err != nil || !null {
+		t.Errorf("traceparent is NULL: %v, %v", null, err)
+	}
+	if list, err = testStore.OutboxToSend(ctx, 10); err != nil || len(list) != 3 || list[2].Trace != "" {
+		t.Errorf("without a trace: %+v, %v", list, err)
 	}
 }

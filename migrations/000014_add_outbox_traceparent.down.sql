@@ -1,0 +1,5 @@
+BEGIN;
+
+ALTER TABLE outbox DROP COLUMN traceparent;
+
+COMMIT;

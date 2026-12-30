@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/trace/noop"
+
 	"github.com/Kairick/go-padel-booking/internal/payment"
 	"github.com/Kairick/go-padel-booking/internal/queue"
 	"github.com/Kairick/go-padel-booking/internal/store"
@@ -36,6 +38,8 @@ type fakeHolds struct {
 	calls  int
 	t      *testing.T
 }
+
+var noTrace = noop.NewTracerProvider().Tracer("")
 
 var clock = time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 
@@ -72,7 +76,7 @@ func TestRun(t *testing.T) {
 		ticks <- time.Time{}
 	}
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	Run(ctx, ticks, logger, Courts(logger, db, nil), func() time.Time { return clock })
+	Run(ctx, ticks, logger, Courts(logger, noTrace, db, nil), func() time.Time { return clock })
 
 	if db.calls != len(db.passes) {
 		t.Errorf("%d passes, want %d", db.calls, len(db.passes))
@@ -99,7 +103,7 @@ func TestRunStopsBeforeTick(t *testing.T) {
 		ticks := make(chan time.Time, 1)
 		ticks <- time.Time{}
 		logger := slog.New(slog.DiscardHandler)
-		Run(ctx, ticks, logger, Courts(logger, db, nil), func() time.Time { return clock })
+		Run(ctx, ticks, logger, Courts(logger, noTrace, db, nil), func() time.Time { return clock })
 		if db.calls != 0 {
 			t.Fatal("a pass began after the stop")
 		}
@@ -238,6 +242,7 @@ func (f *fakeHolds) MarkSent(ctx context.Context, id int64, now time.Time) error
 // fakeQueue fails on the message failOn, or hangs on it until the deadline; it takes
 // the message slow, but only at the deadline.
 type fakeQueue struct {
+	traces []string // of the messages sent
 	failOn int64
 	slow   int64
 
@@ -257,6 +262,7 @@ func (q *fakeQueue) Send(ctx context.Context, f store.FreedCourt) error {
 		return errors.New("no own time limit")
 	}
 	q.got = append(q.got, f.ID)
+	q.traces = append(q.traces, f.Trace)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -293,7 +299,7 @@ func TestSendFreed(t *testing.T) {
 				passes: []func() (int64, error){func() (int64, error) { return 0, nil }}}
 			var logs bytes.Buffer
 			logger := slog.New(slog.NewTextHandler(&logs, nil))
-			runPass(logger, Courts(logger, db, tt.queue), clock)
+			runPass(logger, Courts(logger, noTrace, db, tt.queue), clock)
 			if !slices.Equal(tt.queue.got, tt.got) || !slices.Equal(db.sent, tt.sent) {
 				t.Errorf("queue got %v, marked %v, want %v and %v", tt.queue.got, db.sent, tt.got, tt.sent)
 			}
@@ -352,7 +358,7 @@ func TestGiveCourts(t *testing.T) {
 		receiveErr: errors.New("one is not JSON"), order: &db.given}
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	runPass(logger, Courts(logger, db, q), clock)
+	runPass(logger, Courts(logger, noTrace, db, q), clock)
 	if !slices.Equal(db.given, []int64{1, 2, 3}) || !slices.Equal(q.deleted, []string{"a", "c"}) {
 		t.Errorf("gave in clubs %v, deleted %q, want all three and a, c", db.given, q.deleted)
 	}
