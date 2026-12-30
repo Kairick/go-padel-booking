@@ -139,7 +139,8 @@ Decided at briefs; record each decision here with a link to its journal entry.
 - Several courts: `court_ids` in `POST`, all or none, no limit on their number (3-1, 3-2b). A person always chooses the courts:
   no "any N free courts" mode, owner's decision (journal 2026-12-25, stage 3 closed)
 - Waiting list: table `waiting_list`, one place = any one court of the club for 1–3 hours, the queue goes by `id`; refused while a court is free,
-  owner's decision. Whoever reads the list to give a court away must first lock the club row `FOR UPDATE` (journal 2026-12-30, 5-1a)
+  owner's decision (journal 2026-12-30, 5-1a). `store.GiveFreedCourts` walks the list and holds courts; not paid in time → the place is lost, who has
+  a booking for the whole time is removed, owner's decisions (5-3b). Order of locks everywhere: courts by id, then the club row
   `POST /clubs/{id}/waiting-list`: not later than `availability.CancelBefore` before the start, no number in the queue in the answer, owner's decision (5-1b)
 - A court became free: a row in `outbox`, written by `addFreedCourts` in the same transaction; any new code that moves a booking out of `held`/`confirmed`
   must call it. No trigger, owner's decision (journal 2026-12-30, 5-2a). The worker sends the rows to SQS (`internal/queue`, `aws-sdk-go-v2`), first SQS, then

@@ -102,34 +102,47 @@ func (s *Store) CreateBooking(ctx context.Context, req NewBooking, now time.Time
 		return Booking{}, fmt.Errorf("create booking: club %d, courts %v: %w", req.ClubID, req.CourtIDs, ErrNotFound)
 	}
 
+	b, err := insertHold(ctx, tx, req, now)
+	if err != nil {
+		return Booking{}, fmt.Errorf("create booking: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Booking{}, fmt.Errorf("create booking: commit: %w", err)
+	}
+	return b, nil
+}
+
+// insertHold writes the booking and its courts in the transaction of the caller, who has
+// locked the courts and checked that each of them is given once.
+func insertHold(ctx context.Context, tx pgx.Tx, req NewBooking, now time.Time) (Booking, error) {
 	// The sum is stored in the booking: a later change of the price does not touch it.
 	var amount *int64 // nil if the column is NULL
 	var currency *string
-	err = tx.QueryRow(ctx, `SELECT price_per_hour, currency FROM clubs WHERE id = $1`, req.ClubID).Scan(&amount, &currency)
+	err := tx.QueryRow(ctx, `SELECT price_per_hour, currency FROM clubs WHERE id = $1`, req.ClubID).Scan(&amount, &currency)
 	if err != nil {
-		return Booking{}, fmt.Errorf("create booking: price of club %d: %w", req.ClubID, err)
+		return Booking{}, fmt.Errorf("price of club %d: %w", req.ClubID, err)
 	}
 	price := toMoney(amount, currency)
 	if price == nil {
-		return Booking{}, fmt.Errorf("create booking: club %d: %w", req.ClubID, ErrNoPrice)
+		return Booking{}, fmt.Errorf("club %d: %w", req.ClubID, ErrNoPrice)
 	}
 	price.Amount *= int64(len(req.CourtIDs)) * int64(req.End.Sub(req.Start)/time.Hour)
 
 	if err := expireHolds(ctx, tx, req, now); err != nil {
-		return Booking{}, fmt.Errorf("create booking: %w", err)
+		return Booking{}, err
 	}
 
 	// The key is stored by the same INSERT as the booking: there is no moment when
 	// one exists without the other. A parallel request with the same key waits here
 	// until this transaction ends, then gets ErrKeyUsed (or books, if we rolled back).
-	b := Booking{Status: StatusHeld, ClubID: req.ClubID, CourtIDs: courts, Start: req.Start, End: req.End, Price: price}
+	b := Booking{Status: StatusHeld, ClubID: req.ClubID, CourtIDs: slices.Sorted(slices.Values(req.CourtIDs)), Start: req.Start, End: req.End, Price: price}
 	err = tx.QueryRow(ctx,
 		`INSERT INTO bookings (club_id, user_id, idempotency_key, status, held_until, amount, currency)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, held_until`,
 		req.ClubID, req.UserID, req.Key, b.Status, now.Add(availability.HoldFor), price.Amount, price.Currency,
 	).Scan(&b.ID, &b.HeldUntil) // as stored: the database cuts nanoseconds
 	if err != nil {
-		return Booking{}, fmt.Errorf("create booking: club %d, user %d: %w", req.ClubID, req.UserID, bookingError(err))
+		return Booking{}, fmt.Errorf("club %d, user %d: %w", req.ClubID, req.UserID, bookingError(err))
 	}
 	// unnest turns the array into rows, one per court. The casts are needed: in a
 	// SELECT, unlike VALUES, PostgreSQL does not take the types from the table.
@@ -138,11 +151,7 @@ func (s *Store) CreateBooking(ctx context.Context, req NewBooking, now time.Time
 		 SELECT $1::bigint, unnest($2::bigint[]), $3::bigint, $4::text, $5::timestamptz, $6::timestamptz`,
 		b.ID, req.CourtIDs, req.ClubID, b.Status, req.Start, req.End)
 	if err != nil {
-		return Booking{}, fmt.Errorf("create booking: club %d, courts %v: %w", req.ClubID, req.CourtIDs, bookingError(err))
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return Booking{}, fmt.Errorf("create booking: commit: %w", err)
+		return Booking{}, fmt.Errorf("club %d, courts %v: %w", req.ClubID, req.CourtIDs, bookingError(err))
 	}
 	return b, nil
 }
