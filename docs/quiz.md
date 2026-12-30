@@ -757,3 +757,15 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. A booking locks the court first, then the club. What can happen if `GiveFreedCourts` locks the club first, then the courts? (where to look: `internal/store/give.go:57-66`)
    - [owner] Somebody books the court and it cannot be taken. Did not understand how the logic differs from an ordinary booking.
    - [agent] No: a deadlock. The booking has the court and waits for the club, we have the club and wait for the court. The logic does not differ, and the order must not either. That a booking locks the club at all is not visible in its code: the foreign key does it on `INSERT`. For later review.
+
+## 2026-12-30 — Task 5-3c: the first in the list gets the court
+
+1. The worker held a court for Anna and crashed before the message was deleted. What happens in 30 seconds, does Anna get a second court? (where to look: `internal/worker/courts.go:90-93`, `internal/store/give.go:110`)
+   - [owner] She does not, the message is simply deleted.
+   - [agent] Right: it comes again, Anna is not in the list any more, there is nothing to do, and it is deleted.
+2. What goes wrong if the message is deleted first and the court is given after that? (where to look: `internal/worker/courts.go:90-93`)
+   - [owner] We lose the court.
+   - [agent] Right: a crash in between, and the court is free, but nobody in the list will hear about it.
+3. Anna got the court and has not paid in 15 minutes. How does Boris, the second in the list, get it? The steps in your own words. (where to look: `internal/worker/courts.go:42-57`, `addFreedCourts` in `internal/store/outbox.go`)
+   - [owner] Anna leaves the queue, the worker takes Boris, sees that there is a free court and sends him a message.
+   - [agent] The end is right. Two corrections: Anna left the list at once, when she got the hold, not after 15 minutes. And the middle is missing: the worker expires her hold and writes to the outbox → SQS → the worker reads the message → walks the list → a hold for Boris and a line in the log. For later review.
