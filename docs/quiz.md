@@ -769,3 +769,18 @@ Club 08:00–23:00: 15 slots in the grid, numbered 0 to 14.
 3. Anna got the court and has not paid in 15 minutes. How does Boris, the second in the list, get it? The steps in your own words. (where to look: `internal/worker/courts.go:42-57`, `addFreedCourts` in `internal/store/outbox.go`)
    - [owner] Anna leaves the queue, the worker takes Boris, sees that there is a free court and sends him a message.
    - [agent] The end is right. Two corrections: Anna left the list at once, when she got the hold, not after 15 minutes. And the middle is missing: the worker expires her hold and writes to the outbox → SQS → the worker reads the message → walks the list → a hold for Boris and a line in the log. For later review.
+
+## 2026-12-30 — Task 6-1: metrics of requests
+
+1. Anna cancels booking 15, Boris booking 16, both get 200. How many series are there and what is in `_count`? What if `route` were the real path? (where to look: `internal/httpapi/metrics.go:16` and `:29`, `internal/httpapi/metrics_test.go:46`)
+   - [owner] 2 in the count; with the real path there would be two lines with 1 in each.
+   - [agent] Right.
+2. The buckets of `GET /clubs`: `le="0.005"` 60, `le="0.01"` 90, `le="0.025"` 100, `_count` 100. How many requests took from 5 to 10 ms, how many longer than 10 ms? (where to look: `curl -s localhost:9091/metrics`)
+   - [owner] Did not know the unit of `le`. [agent] Not explained before: seconds.
+   - [owner] From 5 to 10 ms they get into two fields, so 150; longer: 100.
+   - [agent] No: 30 and 10. A bucket includes all the smaller ones, so they are subtracted, not added: 90 - 60 and 100 - 90. For later review.
+3. The server of metrics on 9091 breaks while the service works. Can Anna book a court? How do we learn about it? (where to look: `cmd/api/metrics.go:37-41`)
+   - [owner] Everything works, only the metrics are not available.
+   - [agent] Right. Not said: a line `metrics: server stopped` in the log, level ERROR.
+
+Questions of the owner: does `newRegistry` have to return a pointer (it does, `NewRegistry` of the library gives one already); is `le="+Inf"` normal (yes, all requests, also those longer than 10 seconds).
