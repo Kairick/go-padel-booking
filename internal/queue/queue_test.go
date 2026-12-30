@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,5 +67,52 @@ func TestSendFails(t *testing.T) {
 	}
 	if err := q.Send(context.Background(), store.FreedCourt{ID: 7}); err == nil {
 		t.Error("no error, though SQS has not stored the message")
+	}
+}
+
+func TestReceiveAndDelete(t *testing.T) {
+	var receive struct {
+		QueueUrl                             string
+		MaxNumberOfMessages, WaitTimeSeconds int
+	}
+	var deleted struct{ QueueUrl, ReceiptHandle string }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+		if r.Header.Get("X-Amz-Target") == "AmazonSQS.DeleteMessage" {
+			_ = json.NewDecoder(r.Body).Decode(&deleted)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&receive)
+		msg := func(id, body string) map[string]string {
+			sum := md5.Sum([]byte(body))
+			return map[string]string{"MessageId": id, "ReceiptHandle": "r-" + id, "Body": body, "MD5OfBody": hex.EncodeToString(sum[:])}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"Messages": []any{msg("m1", "not JSON"),
+			msg("m2", `{"id":7,"club_id":2,"court_id":3,"start":"2026-12-31T15:00:00Z","end":"2026-12-31T17:00:00Z"}`)}})
+	}))
+	defer srv.Close()
+	setAWS(t, srv.URL)
+	const queueURL = "https://sqs.example/1/freed-courts"
+	q, err := New(context.Background(), queueURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := q.Receive(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "m1") {
+		t.Errorf("error %v, want one about the message m1", err)
+	}
+	start := time.Date(2026, 12, 31, 15, 0, 0, 0, time.UTC)
+	want := Received{store.FreedCourt{ID: 7, ClubID: 2, CourtID: 3, Start: start, End: start.Add(2 * time.Hour)}, "r-m2"}
+	if len(list) != 1 || list[0] != want {
+		t.Errorf("got %+v, want %+v", list, want)
+	}
+	if receive.QueueUrl != queueURL || receive.MaxNumberOfMessages != 10 || receive.WaitTimeSeconds != 1 {
+		t.Errorf("asked with %+v", receive)
+	}
+	if err := q.Delete(context.Background(), "r-m2"); err != nil {
+		t.Fatal(err)
+	}
+	if deleted.QueueUrl != queueURL || deleted.ReceiptHandle != "r-m2" {
+		t.Errorf("deleted %+v", deleted)
 	}
 }

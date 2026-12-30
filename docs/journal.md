@@ -957,3 +957,14 @@ Marks: `[owner]`, `[agent]`, `[agent → owner]`. No mark = agent.
 - [agent] Known: places whose time has passed stay in the table, nobody reads them.
 - [agent] Codex review of PR #97, one finding, fixed. Two hours became free in two messages; Anna, the first, waits for the second hour, Boris for both. By the message about the first hour only Boris was considered, and he took both. Now every message makes us walk the whole list of the club. The time in the message is not needed for the choice any more.
 - [agent] After this change: 16 mutations, each fails a test; Codex's case is in `TestGiveFreedCourts`; `make vet test lint` green again.
+
+## 2026-12-30 — Task 5-3c brief: reading the queue
+
+- [agent] First the court, then the message is deleted; a failed one is not deleted and comes again in 30 seconds. Options, a message that can never be processed: A nothing, SQS drops it after 4 days; B a dead-letter queue, where SQS moves it after 5 attempts. Recommended B; the emulator can do it, checked.
+- [owner] Chose A. Why: no sense in one more queue now.
+
+## 2026-12-30 — Task 5-3c: the first in the list gets the court (issue #98)
+
+- [agent] The third step of the courts worker: up to 10 messages, `GiveFreedCourts` for the club of each, a line in the log for everybody who got a court, then the message is deleted. An empty queue makes the pass wait for a second (long polling).
+- [agent] Without `SQS_QUEUE_URL` the waiting list is not served.
+- [agent] Checks: 15 mutations, each fails a test; `make vet test lint` green. The whole story on the compose service: Boris has all three courts, Anna and he join the list, he cancels and two courts are taken by a third person → Anna has a hold in about a second, Boris still waits; her hold is made overdue → Boris gets the court in a few seconds; the queue is empty. A message that is not JSON → an error in the log, the service goes on.
